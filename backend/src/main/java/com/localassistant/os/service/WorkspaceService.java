@@ -20,6 +20,11 @@ import org.springframework.stereotype.Service;
 public class WorkspaceService {
     private static final Set<String> IGNORED_DIRECTORIES =
             Set.of(".git", ".tools", "node_modules", "dist", "target");
+    private static final Set<String> PROTECTED_READ_NAMES = Set.of(
+            ".npmrc", ".pypirc", ".netrc", "credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+            "known_hosts", "authorized_keys");
+    private static final Set<String> PROTECTED_READ_EXTENSIONS = Set.of(
+            "pem", "key", "pfx", "p12", "p7b", "p7c", "p7s", "der", "crt", "cer", "jks", "keystore");
     /** Live Desktop's own top-level folders. The assistant may read some of them, but never write to them. */
     private static final Set<String> PROTECTED_WRITE_DIRECTORIES = Set.of(
             "data", "native", "backend", "frontend", "scripts",
@@ -203,7 +208,29 @@ public class WorkspaceService {
         Path conventionalData = root.resolve("data");
         if (path.startsWith(dataRoot) || path.startsWith(conventionalData)
                 || real.startsWith(canonicalIfPresent(dataRoot)) || real.startsWith(canonicalIfPresent(conventionalData))) return true;
-        return environmentFile(path, root) || environmentFile(real, canonicalIfPresent(root));
+        return environmentFile(path, root) || environmentFile(real, canonicalIfPresent(root))
+                || protectedCredentialPath(path, root) || protectedCredentialPath(real, canonicalIfPresent(root));
+    }
+
+    private static boolean protectedCredentialPath(Path path, Path workspace) {
+        if (!path.startsWith(workspace)) return true;
+        Path relative = workspace.relativize(path);
+        int index = 0;
+        for (Path component : relative) {
+            String name = component.toString().toLowerCase(Locale.ROOT);
+            if (name.startsWith(".")) {
+                return name.equals(".env.example") && index == 0 && relative.getNameCount() == 1
+                        ? false
+                        : true;
+            }
+            if (IGNORED_DIRECTORIES.contains(name) || PROTECTED_READ_NAMES.contains(name)
+                    || name.startsWith("id_rsa") || name.startsWith("id_dsa")
+                    || name.startsWith("id_ecdsa") || name.startsWith("id_ed25519")) return true;
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0 && PROTECTED_READ_EXTENSIONS.contains(name.substring(dot + 1))) return true;
+            index++;
+        }
+        return false;
     }
 
     private static Path canonicalIfPresent(Path path) throws IOException {

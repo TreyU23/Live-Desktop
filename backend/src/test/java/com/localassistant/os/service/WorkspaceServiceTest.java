@@ -60,6 +60,34 @@ class WorkspaceServiceTest {
     }
 
     @Test
+    void workspaceReadsAndListingsExcludeCredentialPathsAtEveryDepth() throws Exception {
+        Files.createDirectories(root.resolve(".git"));
+        Files.writeString(root.resolve(".git/config"), "https://token@example.invalid/repo");
+        Files.createDirectories(root.resolve("frontend"));
+        Files.writeString(root.resolve("frontend/.env.local"), "API_KEY=secret");
+        Files.createDirectories(root.resolve("nested/.aws"));
+        Files.writeString(root.resolve("nested/.aws/credentials"), "secret");
+        Files.createDirectories(root.resolve("nested/keys"));
+        Files.writeString(root.resolve("nested/keys/server.pem"), "private key");
+        Files.createDirectories(root.resolve("nested/ssh"));
+        Files.writeString(root.resolve("nested/ssh/id_ed25519_work"), "private key");
+        Files.createDirectories(root.resolve("notes"));
+        Files.writeString(root.resolve("notes/readme.md"), "ordinary note");
+        WorkspaceService workspace = workspace();
+
+        for (String path : new String[] {
+                ".git/config", "frontend/.env.local", "nested/.aws/credentials", "nested/keys/server.pem",
+                "nested/ssh/id_ed25519_work" }) {
+            assertThatThrownBy(() -> workspace.readTextFile(path))
+                    .as(path).isInstanceOf(IllegalArgumentException.class);
+        }
+        String notePath = Path.of("notes", "readme.md").toString();
+        assertThat(workspace.listFiles(".", 100)).containsExactly(notePath);
+        assertThat(workspace.listFiles("notes", 100)).containsExactly(notePath);
+        assertThat(workspace.readTextFile("notes/readme.md").content()).isEqualTo("ordinary note");
+    }
+
+    @Test
     void writesRefuseLiveDesktopFoldersEnvironmentFilesAndExecutableTypes() throws Exception {
         WorkspaceService workspace = workspace();
         for (String path : new String[] {

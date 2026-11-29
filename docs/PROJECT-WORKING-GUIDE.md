@@ -410,7 +410,7 @@ Workspace tools must preserve:
 - Read limits of 100 KB
 - Directory listing limits of 500 entries
 - Exclusion of configured/conventional profile data directories
-- Exclusion of root `.env` variants, except `.env.example`
+- Exclusion of dot-prefixed path components at every depth, known credential files and key/certificate extensions; the root `.env.example` template remains readable
 - Existing approval and path checks for writes, plus `resolveWritablePath`: no writes to Live Desktop's own folders, workspace-root files, dot-files and dot-folders, build/editor/agent files (`pom.xml`, `mvnw`, `.vscode`, `AGENTS.md`, ...) or anything outside the plain-text type allowlist
 - Write approvals keyed on path and content hash; failed actions never count as approvals
 - Memory approvals keyed on category and content hash; recalled memories are returned as untrusted data
