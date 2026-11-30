@@ -123,7 +123,7 @@ Current branch, clean/dirty tree, upstream tracking (`git branch -vv`), and whet
 
 A release is only done when **Trey explicitly asks**, and **"create a release" means a full GitHub release**, like v1.1.0: published release with the runtime ZIP and its checksum attached, not just a commit and push. Existing authorization carries through the release; do not ask for the same permission repeatedly. Do not infer a release from "ship it" about a code change.
 
-**Do not re-run the test suites for a release.** Trey checks code fully before it is pushed, so release work does not re-test it (this is a stored project preference). State that evidence comes from each change's own checks and list what was not run, as `docs/RELEASE_3.1.2.md` does under "Evidence limits".
+**Do not re-run the test suites for a release.** Trey checks code fully before it is pushed, so release work does not re-test it (this is a stored project preference). State that evidence comes from each change's own checks and list what was not run under "Evidence limits" in the current release record.
 
 Release sequence (details and rationale in working guide section 22):
 
@@ -171,13 +171,13 @@ Treat documentation as part of the change. Before finishing, walk this list and 
 | Visual design, tokens, themes, components | `DESIGN.md`, `frontend/README.md`, `frontend/AGENTS.md` (durable design decisions go here) |
 | Tests, validation commands, evidence limits | `docs/VALIDATION.md` |
 | Packaging, distribution, release workflow, versions | `docs/PACKAGES.md`, `docs/RELEASE_X.Y.Z.md`, `scripts/verify-release.ps1` |
-| Architecture, features, capabilities, project map | `docs/PROJECT-MAP.html`, `docs/SYSTEM_INFORMATION.md`, `docs/WINDOWS_CONTROL_CAPABILITIES.md` |
+| Architecture, features, capabilities | `docs/SYSTEM_INFORMATION.md`, `docs/WINDOWS_CONTROL_CAPABILITIES.md` |
 | Workflow or process rules | this file and `docs/PROJECT-WORKING-GUIDE.md` (bump its version and "Changes in version" note) |
 
 Also:
 
 - Documented commands must match the real scripts. Check by reading the script, not from memory.
-- Regenerate the working-guide PDF in `Claude outputs/` when the guide changes. The copy of `Live-Desktop-Project-Working-Guide.pdf` attached to the claude.ai project is an **old version (v1.0, Flight Deck era)**; tell Trey when it needs replacing.
+- `docs/PROJECT-WORKING-GUIDE.md` is the maintained working-guide source. The redundant local PDF copy was removed; do not recreate or package it. The copy of `Live-Desktop-Project-Working-Guide.pdf` attached to the claude.ai project is an **old version (v1.0, Flight Deck era)** and is separate from this repository.
 - Durable decisions and release records go to the Claude project (`claude/<name>.md`) via the Projects tool: read the doc, change it, write the full updated content back. Do not write routine scratch there.
 - Docs state what is true now. No "TODO" promises as facts, no screenshots of generated readings presented as real telemetry.
 - Inspect the **final diff including documentation** before presenting.
