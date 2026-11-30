@@ -13,6 +13,7 @@ This release contains all changes since 3.1.3. Version 3.2.0 was not published: 
 - **More reliable system and Phone Link readings.** Battery data is cached with a shorter retry window after failed reads; Phone Link battery parsing reads its battery container rather than an unrelated percentage in the metadata.
 - **Conversation and profile state stays current.** Refresh reloads the open conversation. Profile deletion handles browser-storage failures without losing the active profile. Damaged assistant state is set aside for recovery and the user is notified. An approval interrupted by a process exit is returned as failed so the action must be proposed again.
 - **Assistant requests respect their remaining time budget.** OpenAI and Anthropic calls use the remaining request budget; automatic retries are limited to quick failures, and calls with an unknown outcome are not sent again. OpenAI reasoning is preserved between tool rounds, and incomplete output is reported instead of being presented as a complete answer.
+- **The dedicated dashboard window displays after startup.** The WebView controller is marked visible after its parent window opens, so it paints following asynchronous initialization.
 - **Local Host opens the desktop app through the supported launcher flow.** It no longer directly launches the dashboard process.
 
 ## Compatibility
