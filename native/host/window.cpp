@@ -91,6 +91,7 @@ void runDashboardWindow(std::wstring proof, std::filesystem::path profile) {
                         }).Get(), &token));
                     check(view->Navigate(kOrigin));
                     ShowWindow(window, SW_SHOWNORMAL);
+                    check(controller->put_IsVisible(TRUE));
                     return S_OK;
                 }).Get());
         }).Get()));
