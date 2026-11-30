@@ -1,6 +1,6 @@
 # Live Desktop Project Working Guide
 
-Version 1.2 | 15 November 2026
+Version 1.3 | 29 November 2026
 
 Development, design, security, validation, and release procedures.
 
@@ -11,6 +11,10 @@ A practical handoff for anyone working on Live Desktop. The guide consolidates p
 ## Scope and authority
 
 Read the current repository instructions before each task; source, scripts, and current documentation govern implemented behavior. Saved preferences identify the expected project workflow. Historical validation results are not evidence for a new change.
+
+## Changes in version 1.3
+
+Section 13 now records the dedicated workspace and approval rules for issue #51.
 
 ## Changes in version 1.2
 
@@ -412,7 +416,8 @@ Workspace tools must preserve:
 - Exclusion of configured/conventional profile data directories
 - Exclusion of dot-prefixed path components at every depth, known credential files and key/certificate extensions; the root `.env.example` template remains readable
 - Existing approval and path checks for writes, plus `resolveWritablePath`: no writes to Live Desktop's own folders, workspace-root files, dot-files and dot-folders, build/editor/agent files (`pom.xml`, `mvnw`, `.vscode`, `AGENTS.md`, ...) or anything outside the plain-text type allowlist
-- Write approvals keyed on path and content hash; failed actions never count as approvals
+- Production and development default to separate workspace folders under the current user's Local AppData. Reject canonical overlap in either direction with the install or checkout and profile data roots.
+- Write approvals include the canonical workspace path fingerprint, relative path and content hash. Pending writes from another workspace and legacy writes without a fingerprint require a fresh proposal. Failed actions never count as approvals.
 - Memory approvals keyed on category and content hash; recalled memories are returned as untrusted data
 
 These checks do not lock the filesystem against concurrent replacement. Do not claim they provide stronger isolation than they do.

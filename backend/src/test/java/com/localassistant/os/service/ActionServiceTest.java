@@ -21,8 +21,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 class ActionServiceTest {
     @TempDir
-    Path root;
+    Path temp;
 
+    private Path root;
     private ActionService actions;
     private MemoryService memories;
     private WindowsSystemControlService systemControls;
@@ -31,7 +32,8 @@ class ActionServiceTest {
     @BeforeEach
     void setUp() throws Exception {
         properties = new AssistantProperties();
-        properties.setDataDir(root.resolve("data").toString());
+        root = Files.createDirectory(temp.resolve("workspace"));
+        properties.setDataDir(temp.resolve("profile-data").toString());
         properties.setWorkspaceRoot(root.toString());
         StateStore store = new StateStore(new ProfilePaths(properties));
         WorkspaceService workspace = new WorkspaceService(properties);
@@ -219,6 +221,43 @@ class ActionServiceTest {
         assertThat(Files.readString(root.resolve("notes/reusable.txt"))).isEqualTo("first");
         assertThat(different.status()).isEqualTo("pending");
         assertThat(root.resolve("notes/different.txt")).doesNotExist();
+    }
+
+    @Test
+    void pendingWriteCannotBeApprovedAfterWorkspaceChanges() throws Exception {
+        var completed = actions.propose(
+                "workspace_write_file", Map.of("path", "notes/completed.txt", "content", "safe"), "First approval.");
+        assertThat(actions.approve(completed.id()).status()).isEqualTo("completed");
+        var pending = actions.propose(
+                "workspace_write_file", Map.of("path", "notes/pending.txt", "content", "safe"), "First approval.");
+        Path otherWorkspace = Files.createDirectory(temp.resolve("other-workspace"));
+        properties.setWorkspaceRoot(otherWorkspace.toString());
+        ActionService movedWorkspaceActions = new ActionService(
+                new StateStore(new ProfilePaths(properties)),
+                new WorkspaceService(properties), memories, systemControls);
+
+        assertThat(movedWorkspaceActions.approve(pending.id()).status()).isEqualTo("failed");
+        assertThat(movedWorkspaceActions.propose("workspace_write_file",
+                Map.of("path", "notes/completed.txt", "content", "safe"), "New workspace.").status()).isEqualTo("pending");
+        assertThat(root.resolve("notes/pending.txt")).doesNotExist();
+        assertThat(otherWorkspace.resolve("notes/pending.txt")).doesNotExist();
+        assertThat(otherWorkspace.resolve("notes/completed.txt")).doesNotExist();
+    }
+
+    @Test
+    void legacyWritesRequireFreshProposals() throws Exception {
+        var arguments = Map.<String, Object>of("path", "notes/legacy.txt", "content", "legacy");
+        StateStore store = new StateStore(new ProfilePaths(properties));
+        var completed = store.addAction("workspace_write_file", arguments, "Legacy approval.");
+        store.updateAction(completed.id(), a -> new AssistantAction(
+                a.id(), a.kind(), "completed", a.arguments(), a.reason(), null, null, a.createdAt(), a.updatedAt()));
+        var pending = store.addAction("workspace_write_file", arguments, "Legacy pending write.");
+        StateStore reloaded = new StateStore(new ProfilePaths(properties));
+        var service = new ActionService(reloaded, new WorkspaceService(properties), new MemoryService(reloaded), systemControls);
+
+        assertThat(service.approve(pending.id()).status()).isEqualTo("failed");
+        assertThat(service.propose("workspace_write_file", arguments, "Fresh proposal.").status()).isEqualTo("pending");
+        assertThat(root.resolve("notes/legacy.txt")).doesNotExist();
     }
 
     @Test

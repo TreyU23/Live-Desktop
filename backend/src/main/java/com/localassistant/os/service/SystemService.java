@@ -83,7 +83,8 @@ public class SystemService {
     private final IoRateTracker ioRateTracker = new IoRateTracker();
 
     public SystemService(AssistantProperties properties, WindowsSystemControlService systemControls) {
-        workspaceRoot = Path.of(properties.getWorkspaceRoot()).toAbsolutePath().normalize();
+        workspaceRoot = Optional.ofNullable(WorkspaceService.configuredRoot(properties.getWorkspaceRoot()))
+                .orElseGet(properties::installRoot);
         this.systemControls = systemControls;
         this.bridge = systemControls.bridge();
     }

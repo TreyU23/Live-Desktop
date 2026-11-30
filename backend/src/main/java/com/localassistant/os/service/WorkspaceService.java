@@ -1,12 +1,15 @@
 package com.localassistant.os.service;
 
 import com.localassistant.os.config.AssistantProperties;
+import com.localassistant.os.model.AssistantAction;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.LinkOption;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
@@ -59,10 +62,54 @@ public class WorkspaceService {
             "azure-pipelines", "buildspec");
     private final Path root;
     private final Path dataRoot;
+    private final Path installRoot;
 
     public WorkspaceService(AssistantProperties properties) {
-        this.root = Path.of(properties.getWorkspaceRoot()).toAbsolutePath().normalize();
+        this.root = configuredRoot(properties.getWorkspaceRoot());
         this.dataRoot = Path.of(properties.getDataDir()).toAbsolutePath().normalize();
+        this.installRoot = properties.installRoot();
+    }
+
+    static Path configuredRoot(String configured) {
+        try {
+            Path path = Path.of(configured);
+            return path.isAbsolute() ? path.normalize() : null;
+        } catch (InvalidPathException error) {
+            return null;
+        }
+    }
+
+    private Path checkedRealRoot() throws IOException {
+        if (root == null) throw new IllegalStateException("The assistant workspace requires an absolute directory path.");
+        Path realRoot;
+        try {
+            realRoot = root.toRealPath();
+            if (!Files.isDirectory(realRoot)) throw new IOException();
+            rejectOverlap(realRoot, canonicalWithMissingSuffix(installRoot));
+            rejectOverlap(realRoot, canonicalWithMissingSuffix(dataRoot));
+        } catch (IOException error) {
+            throw new IOException("The assistant workspace is unavailable or overlaps the installation or profile data.", error);
+        }
+        return realRoot;
+    }
+
+    private static void rejectOverlap(Path workspace, Path protectedRoot) throws IOException {
+        if (workspace.startsWith(protectedRoot) || protectedRoot.startsWith(workspace)) {
+            throw new IOException();
+        }
+    }
+
+    private static Path canonicalWithMissingSuffix(Path path) throws IOException {
+        try {
+            return path.toRealPath();
+        } catch (NoSuchFileException error) {
+            if (path.getParent() == null || !Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) throw error;
+            return canonicalWithMissingSuffix(path.getParent()).resolve(path.getFileName());
+        }
+    }
+
+    String approvalWorkspaceId() throws IOException {
+        return AssistantAction.sha256(checkedRealRoot().toString());
     }
 
     public Path root() {
@@ -70,6 +117,7 @@ public class WorkspaceService {
     }
 
     public Path resolveSafePath(String candidate) throws IOException {
+        Path realRoot = checkedRealRoot();
         String requested = candidate == null || candidate.isBlank() ? "." : candidate;
         Path absolute = root.resolve(requested).normalize();
         if (!absolute.startsWith(root)) {
@@ -77,7 +125,6 @@ public class WorkspaceService {
         }
 
         Path cursor = root;
-        Path realRoot = root.toRealPath();
         for (Path segment : root.relativize(absolute)) {
             cursor = cursor.resolve(segment);
             if (Files.isSymbolicLink(cursor)) {

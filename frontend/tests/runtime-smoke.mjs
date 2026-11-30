@@ -11,7 +11,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   const systemResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/system');
   await page.goto('http://127.0.0.1:4173/');
-  await page.getByRole('heading', { name: 'System overview' }).waitFor();
+  await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
   const response = await systemResponse;
   assert.equal(response.status(), 200);
   const system = await response.json();

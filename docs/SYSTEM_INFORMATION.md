@@ -5,7 +5,7 @@ System Info reads information available to the signed-in Windows user, without a
 | Information | Local source |
 | --- | --- |
 | CPU load; physical memory used/total | Java `OperatingSystemMXBean` |
-| Storage used/total | Volume containing `WORKSPACE_ROOT`, not all disks |
+| Storage used/total | Volume containing the configured workspace path, or the install volume when no absolute workspace path is configured |
 | CPU name/cores/logical processors/max clock | Native fixed registry/topology/power APIs |
 | Graphics adapter/driver | DXGI; graphics memory is not displayed |
 | Device name | `COMPUTERNAME` |

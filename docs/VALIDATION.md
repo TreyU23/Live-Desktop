@@ -21,6 +21,8 @@ $env:JAVA_HOME = (Resolve-Path '.tools\jdk-21').Path
 .\mvnw.cmd -pl backend test --no-transfer-progress
 ```
 
+Workspace and action tests cover directory overlap, unavailable roots, and approval reuse across backend restarts and workspace changes. The startup script uses an isolated Local AppData directory and checks that the launcher creates the workspace outside the staged install.
+
 Live pipe tests can skip when the bridge is absent; credential compatibility needs the DLL. `StatePerformanceTest` is intentionally opt-in. Report skips separately from passes.
 
 ## Browser regressions

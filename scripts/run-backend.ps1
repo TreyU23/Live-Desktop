@@ -23,8 +23,13 @@ if (-not $env:DATA_DIR) {
 }
 # Native binaries (credential DLL, Windows bridge, launcher) load from this checkout, never from WORKSPACE_ROOT.
 $env:LIVE_DESKTOP_ROOT = $projectRoot
-if (-not $env:WORKSPACE_ROOT) {
-    $env:WORKSPACE_ROOT = $projectRoot
+if (-not $env:WORKSPACE_ROOT -and $env:LOCALAPPDATA) {
+    $env:WORKSPACE_ROOT = Join-Path $env:LOCALAPPDATA "Live Desktop\Workspace-Dev"
+    try {
+        New-Item -ItemType Directory -Path $env:WORKSPACE_ROOT -Force | Out-Null
+    } catch {
+        Write-Warning "Could not create the development assistant workspace."
+    }
 }
 
 Push-Location $projectRoot

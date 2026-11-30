@@ -31,8 +31,7 @@ public record AssistantAction(
     }
 
     /**
-     * A finished file write no longer needs its content (up to 500 KB). The state file keeps only the path, the
-     * SHA-256 that approvals are matched on, and the size, so history cannot grow without bound.
+     * A finished file write keeps its workspace identity, path, content hash and size to bound history growth.
      */
     public AssistantAction compacted() {
         if (!"workspace_write_file".equals(kind) || !FINISHED.contains(status)
@@ -41,6 +40,9 @@ public record AssistantAction(
         }
         Map<String, Object> trimmed = new LinkedHashMap<>();
         trimmed.put("path", arguments.get("path"));
+        if (arguments.get("workspaceId") instanceof String workspaceId) {
+            trimmed.put("workspaceId", workspaceId);
+        }
         trimmed.put("contentSha256", sha256(content));
         trimmed.put("contentBytes", content.getBytes(StandardCharsets.UTF_8).length);
         return new AssistantAction(id, kind, status, Map.copyOf(trimmed), reason, result, error, createdAt, updatedAt);

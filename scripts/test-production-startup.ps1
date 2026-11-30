@@ -2,10 +2,12 @@ param([string]$PackagePath)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $testParent = (Resolve-Path -LiteralPath (Join-Path $projectRoot 'backend\target')).Path
-$testRoot = Join-Path $testParent ('startup-test-' + [Guid]::NewGuid().ToString('N'))
+$testDirectory = Join-Path $testParent ('startup-test-' + [Guid]::NewGuid().ToString('N'))
+$testRoot = Join-Path $testDirectory 'install'
 $launcher = Join-Path $testRoot 'native\build\Release\live-desktop-launcher.exe'
 $savedJava = $env:JAVA_HOME
 $savedData = $env:DATA_DIR
+$savedLocalAppData = $env:LOCALAPPDATA
 $sentinel = $null
 $nodePath = (Get-Command node).Source
 
@@ -76,7 +78,9 @@ try {
     }
     $env:JAVA_HOME = if ($PackagePath -and $manifest.includesJavaRuntime) { '' } else { (Resolve-Path -LiteralPath (Join-Path $projectRoot '.tools\jdk-21')).Path }
     $env:DATA_DIR = Join-Path $testRoot 'data'
+    $env:LOCALAPPDATA = Join-Path $testDirectory 'local-app-data'
     Invoke-Launcher start
+    Assert-True (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Live Desktop\Workspace') -PathType Container) 'Launcher did not create the dedicated assistant workspace.'
     & $nodePath (Join-Path $projectRoot 'frontend/tests/runtime-smoke.mjs')
     Assert-True ($LASTEXITCODE -eq 0) 'Built dashboard browser smoke failed.'
     $first = Read-Children
@@ -186,8 +190,9 @@ try {
     if (Test-Path -LiteralPath $launcher) { & $launcher shutdown --root $testRoot }
     if (Test-Path -LiteralPath (Join-Path $testRoot '.launcher.log')) { Get-Content -LiteralPath (Join-Path $testRoot '.launcher.log') }
     $env:JAVA_HOME = $savedJava; $env:DATA_DIR = $savedData
+    $env:LOCALAPPDATA = $savedLocalAppData
     # Verify the absolute deletion target stays within the designated test parent.
-    $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)
+    $resolvedTestRoot = [IO.Path]::GetFullPath($testDirectory)
     if ($resolvedTestRoot.StartsWith($testParent + '\', [StringComparison]::OrdinalIgnoreCase)) {
         Remove-Item -LiteralPath $resolvedTestRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
