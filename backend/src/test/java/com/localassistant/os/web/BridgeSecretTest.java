@@ -33,10 +33,10 @@ class BridgeSecretTest {
     }
 
     @Test
-    void developmentWithoutASecretKeepsLoopbackBehavior() throws Exception {
+    void missingLaunchProofFailsClosed() throws Exception {
         LocalAccessFilter filter = new LocalAccessFilter("");
 
         assertThat(health(filter, null, "http://localhost:4173").getHeader(LocalAccessFilter.TOKEN_HEADER))
-                .matches("[0-9a-f]{64}");
+                .isNull();
     }
 }

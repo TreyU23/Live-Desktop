@@ -14,5 +14,5 @@ if errorlevel 1 (
 )
 
 echo Live Desktop is running in the background.
-echo Dashboard: http://localhost:4173
+echo Use the Live Desktop window.
 exit /b 0

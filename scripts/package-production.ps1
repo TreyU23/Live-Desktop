@@ -9,7 +9,7 @@ $packageRoot = Join-Path $stage 'Live-Desktop'
 $archive = Join-Path $distribution 'Live-Desktop-windows-x64.zip'
 try {
     New-Item -ItemType Directory -Path $packageRoot -Force | Out-Null
-    $files = @('start.cmd', '.env.example', 'README.md', 'PRODUCT.md', 'DESIGN.md', 'backend\README.md', 'frontend\README.md', 'native\README.md', 'scripts\bootstrap-java.ps1')
+    $files = @('start.cmd', '.env.example', 'README.md', 'PRODUCT.md', 'DESIGN.md', 'backend\README.md', 'frontend\README.md', 'native\README.md', 'scripts\bootstrap-java.ps1', 'scripts\local-session.ps1')
     foreach ($name in @('live-desktop-launcher.exe', 'live-desktop-host.exe', 'live-desktop-windows-bridge.exe', 'live-desktop-credentials.dll')) {
         $files += "native\build\Release\$name"
     }
@@ -36,7 +36,7 @@ try {
 
 Extract the entire Live-Desktop folder to a writable directory on Windows 10/11 x64.
 If .tools/jdk-21 is absent, install Java 21 and set JAVA_HOME, or run scripts/bootstrap-java.ps1.
-Run start.cmd. Open http://localhost:4173 after it reports ready.
+Run start.cmd to open the dedicated Live Desktop window. Microsoft Edge WebView2 Runtime is required.
 Node, pnpm, Maven, Visual Studio, and CMake are build tools and are not needed to run this package.
 The native binaries include the MSVC runtime statically; no separate VC++ runtime installation is needed.
 Use Settings to save profile credentials, or copy .env.example to .env for the default profile.

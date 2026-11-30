@@ -4,6 +4,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $output = [IO.Path]::GetFullPath((Join-Path $projectRoot $OutputDirectory))
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $stage = Join-Path $output ('runtime-' + [Guid]::NewGuid().ToString('N'))
+. "$PSScriptRoot/local-session.ps1"
 $savedData = $env:DATA_DIR
 $savedJava = $env:JAVA_HOME
 $savedOptions = $env:JAVA_TOOL_OPTIONS
@@ -30,10 +31,10 @@ try {
         $raw += [ordered]@{ label = $Label; iteration = $iteration; metrics = @(Get-Content -LiteralPath (Join-Path $stage '.startup-metrics.jsonl') | ForEach-Object { $_ | ConvertFrom-Json })[-1] }
         if ($iteration -eq 1) {
             # Production withholds the token from direct backend calls; the native host adds the bridge secret on 4173.
-            $health = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:4173/health' -TimeoutSec 5
+            $health = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:4173/health' -Headers @{ 'X-Live-Desktop-Window' = Get-LiveDesktopProof } -TimeoutSec 5
             $token = [string]@($health.Headers['X-Live-Desktop-Token'])[0]
             if ([string]::IsNullOrWhiteSpace($token)) { throw 'Local access token was not issued.' }
-            $routeHeaders = @{ 'X-Profile-Id' = 'perf-synthetic'; 'X-Live-Desktop-Token' = $token }
+            $routeHeaders = @{ 'X-Live-Desktop-Window' = Get-LiveDesktopProof; 'X-Profile-Id' = 'perf-synthetic'; 'X-Live-Desktop-Token' = $token }
             $routes = @()
             foreach ($route in @('/health','/api/actions','/api/memories','/api/conversations','/api/system','/api/system/apps','/api/integrations/phone-link','/api/integrations/media-session')) {
                 foreach ($port in @(4317,4173)) {

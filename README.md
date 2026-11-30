@@ -6,11 +6,11 @@ A local Windows dashboard for PC telemetry, approved controls, conversations, me
 
 ## Install and run
 
-Download the Windows x64 ZIP and checksum from [GitHub Releases](https://github.com/TreyU23/Live-Desktop/releases/latest). Extract the entire `Live-Desktop` folder into a writable directory private to your Windows account, run `start.cmd`, then open [localhost:4173](http://localhost:4173).
+Download the Windows x64 ZIP and checksum from [GitHub Releases](https://github.com/TreyU23/Live-Desktop/releases/latest). Extract the entire `Live-Desktop` folder into a writable directory private to your Windows account, run `start.cmd` to open the dedicated dashboard window in builds containing the launcher update. The published 3.1.3 ZIP still opens in a browser.
 
-Requires Windows 10/11 x64 and Java 21. Java-inclusive packages contain `.tools/jdk-21`; otherwise install Java 21 with `JAVA_HOME`, or run `scripts/bootstrap-java.ps1`. Packages need no Node, Maven, Visual Studio, CMake or separate Visual C++ runtime. [Package publishing/registry downloads](docs/PACKAGES.md).
+Current source builds require Windows 10/11 x64, Microsoft Edge WebView2 Runtime and Java 21. Java-inclusive packages contain `.tools/jdk-21`; otherwise install Java 21 with `JAVA_HOME`, or run `scripts/bootstrap-java.ps1`. Packages need no Node, Maven, Visual Studio, CMake or separate Visual C++ runtime. [Package publishing/registry downloads](docs/PACKAGES.md).
 
-Production binds to `127.0.0.1:4173` and `127.0.0.1:4317`; the frontend host proxies `/api` and `/health`. Each backend launch issues a local access token on loopback `GET /health` as `X-Live-Desktop-Token`; in production the launcher also creates a per-launch bridge secret (`LIVE_DESKTOP_BRIDGE_SECRET`) that only the native host adds to its `/health` proxy call, and without it the backend withholds the token. Direct calls to port 4317 from any web page therefore cannot obtain it. Development (no secret) keeps the loopback-only behavior. Development Vite listens on `127.0.0.1:4173` unless `VITE_HOST` is set; the dev proxy then withholds the token from non-loopback callers. Every other route requires that header. `Host` must be `127.0.0.1` or `localhost` on the backend port. A sent `Origin` must be `http://127.0.0.1:4173`, `http://localhost:4173`, or the same hosts on the backend port. `POST` and `DELETE` require `Content-Type: application/json`. Use the top-bar restart/shutdown controls or, from the installation directory:
+The dedicated WebView2 window uses a private browser profile under `%LOCALAPPDATA%/Live Desktop/WebView2`. Browser-only preferences and the list of nondefault profiles from an earlier browser installation stay in that browser. Saved backend data remains on disk. The frontend host (4173) requires the per-launch window proof for dashboard assets and API requests. The backend (4317) requires a valid bridge proof to issue its API token. Windows scripts running as the dashboard owner can load `scripts/local-session.ps1` and supply `Get-LiveDesktopProof` in the `X-Live-Desktop-Window` header to the native host. Keep proof and token values out of logs. Use the top-bar restart/shutdown controls or, from the installation directory:
 
 ```powershell
 .\native\build\Release\live-desktop-launcher.exe status
@@ -40,7 +40,7 @@ For development, run these in separate terminals:
 .\scripts\run-frontend.ps1
 ```
 
-The backend needs the built bridge/DLL. The frontend script binds loopback Vite to strict port 4173. Stop development terminals before production; the supervisor manages only its own children. Rebuild production artifacts after source changes.
+The backend needs the built bridge/DLL. Start the backend first. The frontend script builds the client and starts the same dedicated window used by production. Stop development terminals before production; the supervisor manages only its own children. Rebuild production artifacts after source changes.
 
 ## Accounts, profiles and controls
 
@@ -88,7 +88,7 @@ Existing workspace files stay where they are. Copy files you want the assistant 
 | Unknown mutation outcome | Refresh state before retrying. Bridge mutations never automatically replay. |
 | Unavailable integration | Check account/device setup. Corrupt keys report unavailable; reconnect iCloud if its password was revoked. |
 | Startup failure | Root `.launcher.log`, `.backend-preview.{out,err}.log`, `.frontend-preview.{out,err}.log`; lifecycle requests: `data/runtime-control.log`. |
-| `403` Local access only | Read `X-Live-Desktop-Token` from `GET /health` and send it on the next call. `POST` and `DELETE` also need `Content-Type: application/json`. Call `127.0.0.1` or `localhost` on the backend port. |
+| `403` Local access only | Open the dedicated window with `start.cmd`. For owner automation, send the window proof described above to port 4173, read the API token from the authenticated health response, and include both on API requests. |
 
 Readiness checks native `/_live/ready`, direct/proxied `/health` and dashboard `/` for up to 60 seconds; integrations may finish later. `.startup-metrics.jsonl` records cumulative stages/reuse: do not add stages or compare reused starts with fresh launches. A current-user mutex deduplicates starts; Job Object cleanup handles owned descendants on shutdown, supervisor exit or service failure.
 

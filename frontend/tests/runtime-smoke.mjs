@@ -8,6 +8,12 @@ const browser = await chromium.launch({ ...(process.env.PLAYWRIGHT_EXECUTABLE_PA
 const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const proof = process.env.LIVE_DESKTOP_SMOKE_PROOF;
+  assert.ok(proof, 'Run the startup test with its Windows session');
+  await page.route('http://127.0.0.1:4173/**', async route => {
+    const result = await route.fetch({ headers: { ...route.request().headers(), 'x-live-desktop-window': proof }, maxRedirects: 0 });
+    await route.fulfill({ response: result });
+  });
   page.on('pageerror', error => errors.push(error.message));
   const systemResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/system');
   await page.goto('http://127.0.0.1:4173/');

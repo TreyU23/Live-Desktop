@@ -27,7 +27,8 @@ class AssistantApplicationTest {
                 HttpResponse.BodyHandlers.ofString());
 
         assertThat(response.statusCode()).isEqualTo(200);
-        String token = response.headers().firstValue("X-Live-Desktop-Token").orElseThrow();
+        assertThat(response.headers().firstValue("X-Live-Desktop-Token")).isEmpty();
+        String token = LocalAccessClients.token(port);
         assertThat(token).matches("[0-9a-f]{64}");
         assertThat(response.body()).contains("\"status\":\"ok\"").doesNotContain(token);
         assertThat(response.body()).contains("\"assistantConfigured\":false").contains("\"provider\":\"openai\"");

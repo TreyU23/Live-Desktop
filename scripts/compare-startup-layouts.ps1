@@ -8,12 +8,14 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 $data = Join-Path $output ('layout-data-' + [Guid]::NewGuid().ToString('N'))
 $results = @()
 $label = if ($Aot) { 'aot' } else { 'jvm' }
+$savedProof = $env:LIVE_DESKTOP_BRIDGE_SECRET
 $completed = $false
 if (Get-NetTCPConnection -State Listen -LocalPort 4317 -ErrorAction SilentlyContinue) { throw 'Port 4317 must be free before comparing startup layouts.' }
 try {
 foreach ($pair in 1..$Pairs) {
     $layouts = if ($pair % 2) { @('jar','extracted','cds') } else { @('cds','extracted','jar') }
     foreach ($layout in $layouts) {
+        $env:LIVE_DESKTOP_BRIDGE_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
         $working = if ($layout -eq 'jar') { Join-Path $projectRoot 'backend' } else { Join-Path $artifacts 'runtime' }
         $options = @()
         if ($Aot) { $options += '-Dspring.aot.enabled=true' }
@@ -26,7 +28,7 @@ foreach ($pair in 1..$Pairs) {
         try {
             $ready = $false
             while ($watch.Elapsed.TotalSeconds -lt 60 -and -not $process.HasExited) {
-                try { $response = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:4317/health' -TimeoutSec 1; $ready = $response.StatusCode -eq 200 } catch { }
+                try { $response = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:4317/health' -Headers @{ 'X-Live-Desktop-Bridge' = $env:LIVE_DESKTOP_BRIDGE_SECRET } -TimeoutSec 1; $ready = $response.StatusCode -eq 200 } catch { }
                 if ($ready) { break }; Start-Sleep -Milliseconds 50
             }
             if (-not $ready) { throw "Layout $layout failed. See backend/target/performance/$logPrefix.err.log" }
@@ -42,6 +44,7 @@ foreach ($pair in 1..$Pairs) {
 }
 $completed = $true
 } finally {
+    $env:LIVE_DESKTOP_BRIDGE_SECRET = $savedProof
     try {
         $resultName = if ($completed) { "$label-layouts.json" } else { "$label-layouts.partial.json" }
         ConvertTo-Json -InputObject @($results) -Depth 4 | Set-Content -LiteralPath (Join-Path $output $resultName)

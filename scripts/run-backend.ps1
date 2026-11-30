@@ -32,9 +32,15 @@ if (-not $env:WORKSPACE_ROOT -and $env:LOCALAPPDATA) {
     }
 }
 
+. "$PSScriptRoot/local-session.ps1"
+$proofBefore = $env:LIVE_DESKTOP_BRIDGE_SECRET
+$session = New-LiveDesktopDevelopmentSession
 Push-Location $projectRoot
 try {
+    $env:LIVE_DESKTOP_BRIDGE_SECRET = Get-LiveDesktopProof
     & ".\mvnw.cmd" -pl backend spring-boot:run
 } finally {
+    $env:LIVE_DESKTOP_BRIDGE_SECRET = $proofBefore
+    $session.Dispose()
     Pop-Location
 }

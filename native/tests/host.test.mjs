@@ -26,10 +26,11 @@ test('native host: assets, proxy, confinement, and upstream failures', { timeout
     req.on('end', () => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ method: req.method, url: req.url, body, profile: req.headers['x-profile-id'], authorization: req.headers.authorization, host: req.headers.host })); });
   });
   await new Promise((resolve, reject) => { backend.once('error', reject); backend.listen(4317, '127.0.0.1', resolve); });
-  const child = spawn(path.resolve('native/build/Release/live-desktop-host.exe'), ['--root', root], { windowsHide: true });
+  const proof = "a".repeat(64);
+  const child = spawn(path.resolve('native/build/Release/live-desktop-host.exe'), ['--root', root], { windowsHide: true, env: { ...process.env, LIVE_DESKTOP_BRIDGE_SECRET: proof } });
   let errors = ''; child.stderr.on('data', c => errors += c); child.on('error', e => errors += e.message);
   const request = (url, headers = {}, method = 'GET', body = '') => new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: 4173, path: url, method, headers: { host: 'localhost:4173', ...headers } }, res => {
+    const req = http.request({ host: '127.0.0.1', port: 4173, path: url, method, headers: { host: 'localhost:4173', 'x-live-desktop-window': proof, ...headers } }, res => {
       let result = ''; res.on('data', c => result += c); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: result })); res.on('error', reject);
     }); req.on('error', reject); req.end(body);
   });
@@ -41,6 +42,12 @@ test('native host: assets, proxy, confinement, and upstream failures', { timeout
     let ready = false;
     for (let i = 0; i < 100; i++) { try { ready = (await request('/_live/ready')).body === 'live-desktop-host/1'; } catch {} if (ready) break; await delay(50); }
     assert.ok(ready, errors || 'Native host did not start');
+    await t.test('requires window proof for assets, health and API', async () => {
+      for (const url of ['/', '/health', '/api/actions']) {
+        assert.match(await raw(`GET ${url} HTTP/1.1\r\nHost: localhost:4173\r\n\r\n`), /HTTP\/1.1 403/);
+        assert.equal((await request(url, { 'x-live-desktop-window': 'wrong' })).status, 403);
+      }
+    });
     await t.test('static files, SPA routes, MIME, HEAD, and missing assets', async () => {
       assert.match((await request('/')).body, /Live Desktop/);
       assert.match((await request('/settings')).body, /Live Desktop/);
@@ -77,7 +84,7 @@ test('native host: assets, proxy, confinement, and upstream failures', { timeout
       assert.equal((await request('/health')).status, 200);
     });
     await t.test('decodes chunked request bodies and streams upstream responses', async () => {
-      const result = await raw('POST /api/chunk HTTP/1.1\r\nHost: localhost:4173\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n');
+      const result = await raw('POST /api/chunk HTTP/1.1\r\nHost: localhost:4173\r\nX-Live-Desktop-Window: ' + proof + '\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n');
       assert.match(result, /"body":"abcde"/);
       assert.equal((await request('/api/stream')).body, 'firstsecond');
     });

@@ -12,7 +12,7 @@ Run commands from the repository root. Tests cover current behavior; generated s
 npm --prefix frontend run test:sites
 ```
 
-Stop production/development first and free ports 4173/4317. The build runs CTest protocol checks, backend tests, frontend unit tests and the Vite/Sites build; it also extracts Java and trains CDS. The additional scripts cover read-only native integration, host HTTP/security/cache behavior and isolated real-runtime lifecycle tests. Lifecycle tests need development Node/Playwright plus installed Microsoft Edge; package users do not.
+Stop production/development first and free ports 4173/4317. The build runs CTest protocol checks, backend tests, frontend unit tests and the Vite/Sites build; it also extracts Java and trains CDS. The additional scripts cover read-only native integration, host HTTP/security/cache behavior and isolated real-runtime lifecycle tests. Lifecycle tests need development Node/Playwright, Microsoft Edge, and WebView2 Runtime. The native-host suite checks denial for missing and incorrect window proof on assets, health, and API calls. The Java filter tests cover missing, incorrect, and valid launch proof.
 
 For focused Java checks:
 

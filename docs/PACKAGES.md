@@ -1,6 +1,6 @@
 # Windows runtime distribution
 
-Download the ZIP/checksum from [GitHub Releases](https://github.com/TreyU23/Live-Desktop/releases/latest), extract the whole folder and follow its `INSTALL.md` or the [root README](../README.md). Java-inclusive packages need Windows 10/11 x64 and no build tools.
+Download the ZIP/checksum from [GitHub Releases](https://github.com/TreyU23/Live-Desktop/releases/latest), extract the whole folder and follow its `INSTALL.md` or the [root README](../README.md). Packages built from the dedicated-window source require Windows 10/11 x64 and the installed Microsoft Edge WebView2 Runtime. CMake verifies the pinned Microsoft WebView2 SDK archive during the native build. The loader is linked into the host.
 
 ## Build and verify
 

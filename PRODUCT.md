@@ -12,7 +12,7 @@ A local Windows dashboard prioritizing PC state, with approved controls, convers
 
 ## Operating Context
 
-React/Vite calls local Java APIs; Java owns profiles/persistence/integration and approval policy. C++ owns Windows execution and the production runtime. [Runtime/setup](README.md).
+The native Windows launcher opens the React dashboard in a dedicated WebView2 window. React/Vite calls local Java APIs; Java owns profiles/persistence/integration and approval policy. C++ owns Windows execution and the production runtime. [Runtime/setup](README.md).
 
 ## Capabilities and Constraints
 

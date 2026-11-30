@@ -50,7 +50,7 @@ class LocalAccessFilterTest {
 
     @Test
     void healthIssuesTheLaunchTokenWithoutPuttingItInTheBody() throws Exception {
-        HttpResponse<String> response = client.send(get("/health"), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = client.send(HttpRequest.newBuilder(endpoint("/health")).header(LocalAccessFilter.BRIDGE_HEADER, LocalAccessClients.PROOF).GET().build(), HttpResponse.BodyHandlers.ofString());
 
         String token = response.headers().firstValue(LocalAccessFilter.TOKEN_HEADER).orElseThrow();
         assertThat(response.statusCode()).isEqualTo(200);
@@ -226,7 +226,7 @@ class LocalAccessFilterTest {
         assertThat(evilHealth.body()).doesNotContain(LocalAccessClients.token(port));
         assertThat(wrongToken.statusCode()).isEqualTo(403);
         assertThat(statusOf(localhost)).isEqualTo(200);
-        assertThat(localhost).contains(LocalAccessClients.token(port));
+        assertThat(localhost).doesNotContain(LocalAccessClients.token(port));
     }
 
     private org.springframework.test.web.servlet.request.RequestPostProcessor peer(String address) {
@@ -238,6 +238,7 @@ class LocalAccessFilterTest {
             if (request instanceof org.springframework.mock.web.MockHttpServletRequest mock) {
                 mock.removeHeader("Host");
             }
+            request.addHeader(LocalAccessFilter.BRIDGE_HEADER, LocalAccessClients.PROOF);
             request.addHeader("Host", "127.0.0.1:" + port);
             return request;
         };
@@ -251,10 +252,6 @@ class LocalAccessFilterTest {
 
     private HttpRequest.Builder authorized(String path) throws Exception {
         return LocalAccessClients.request(port, path, LocalAccessClients.token(port));
-    }
-
-    private HttpRequest get(String path) {
-        return HttpRequest.newBuilder(endpoint(path)).GET().build();
     }
 
     private HttpRequest post(String path, String origin) {

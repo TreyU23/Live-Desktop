@@ -13,6 +13,7 @@
 #include <cwctype>
 #include <fstream>
 #include <sstream>
+#include <algorithm>
 
 namespace fs = std::filesystem;
 struct Handle {
@@ -57,7 +58,7 @@ fs::path executable() {
 struct Objects {
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
-    std::wstring prefix;
+    std::wstring prefix, proofName;
     Handle commands, instance, ready, restart, stop;
     Objects(const fs::path& root) {
         HANDLE tokenRaw = nullptr;
@@ -69,6 +70,7 @@ struct Objects {
         LPWSTR sidRaw = nullptr;
         require(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &sidRaw), "Cannot encode user SID");
         std::wstring sid(sidRaw); LocalFree(sidRaw);
+        proofName = L"Local\\LiveDesktop.Window." + sid;
         std::wstring sddl = L"D:P(A;;GA;;;" + sid + L")";
         require(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr), "Cannot secure lifecycle objects");
         security.lpSecurityDescriptor = descriptor;
@@ -247,7 +249,14 @@ int supervise(const fs::path& root, Objects& objects) {
         // Backend working directory preserves ../.env and ../data semantics.
         SetEnvironmentVariableW(L"WORKSPACE_ROOT", workspace.c_str());
         SetEnvironmentVariableW(L"LIVE_DESKTOP_ROOT", root.generic_wstring().c_str());
-        SetEnvironmentVariableW(L"LIVE_DESKTOP_BRIDGE_SECRET", randomHexSecret().c_str());
+        auto proof = randomHexSecret();
+        Handle proofMapping(CreateFileMappingW(INVALID_HANDLE_VALUE, &objects.security, PAGE_READWRITE, 0, 64, objects.proofName.c_str()));
+        require(proofMapping.value && GetLastError() != ERROR_ALREADY_EXISTS, "Cannot reserve current-user launch session");
+        auto bytes = static_cast<char*>(MapViewOfFile(proofMapping.value, FILE_MAP_WRITE, 0, 0, 64));
+        require(bytes != nullptr, "Cannot initialize current-user launch session");
+        std::copy(proof.begin(), proof.end(), bytes);
+        UnmapViewOfFile(bytes);
+        require(SetEnvironmentVariableW(L"LIVE_DESKTOP_BRIDGE_SECRET", proof.c_str()), "Cannot initialize launch proof");
         SetEnvironmentVariableW(L"HOST", L"127.0.0.1"); SetEnvironmentVariableW(L"PORT", L"4317");
         std::vector<std::wstring> javaArgs;
         auto deployment = root / L"backend/target/runtime";
@@ -265,20 +274,27 @@ int supervise(const fs::path& root, Objects& objects) {
             // the backend or widen the assistant workspace.
             L"--server.address=127.0.0.1", L"--server.port=4317", L"--assistant.workspace-root=" + workspace.generic_wstring()});
         auto backend = child(java, javaArgs, deployment, job.value, root / L".backend-preview.out.log", root / L".backend-preview.err.log");
-        auto frontend = child(root / L"native/build/Release/live-desktop-host.exe", {L"--root", root.wstring()}, root, job.value, root / L".frontend-preview.out.log", root / L".frontend-preview.err.log");
+        require(SetEnvironmentVariableW(L"LIVE_DESKTOP_BACKEND_PID", std::to_wstring(GetProcessId(backend.value)).c_str()),
+                "Cannot bind window to backend process");
+        ULONGLONG backendDeadline = started + 60000;
+        while (!httpReady(4317, L"/health", "ok")) {
+            if (WaitForSingleObject(backend.value, 100) == WAIT_OBJECT_0 || GetTickCount64() >= backendDeadline)
+                throw std::runtime_error("Backend failed to become ready; check .backend-preview.err.log");
+        }
+        const auto backendReadyMs = GetTickCount64() - started;
+        auto frontend = child(root / L"native/build/Release/live-desktop-host.exe", {L"--root", root.wstring(), L"--window"}, root, job.value, root / L".frontend-preview.out.log", root / L".frontend-preview.err.log");
         std::cout << "Backend PID " << GetProcessId(backend.value) << ", frontend PID " << GetProcessId(frontend.value) << std::endl;
         HANDLE waits[] = {objects.stop.value, objects.restart.value, backend.value, frontend.value};
-        ULONGLONG deadline = GetTickCount64() + 60000;
+        ULONGLONG deadline = started + 60000;
         DWORD signal = WAIT_TIMEOUT;
         bool ready = false;
-        ULONGLONG hostMs = 0, backendMs = 0, proxyMs = 0;
+        ULONGLONG hostMs = 0, backendMs = backendReadyMs, proxyMs = 0;
         while (GetTickCount64() < deadline) {
             signal = WaitForMultipleObjects(4, waits, FALSE, 100);
             if (signal != WAIT_TIMEOUT) break;
             if (!hostMs && httpReady(4173, L"/_live/ready", "live-desktop-host/1")) hostMs = GetTickCount64() - started;
-            if (!backendMs && httpReady(4317, L"/health", "ok")) backendMs = GetTickCount64() - started;
-            if (hostMs && backendMs && !proxyMs && httpReady(4173, L"/health", "ok")) proxyMs = GetTickCount64() - started;
-            if (proxyMs && httpReady(4173, L"/")) {
+            if (hostMs && backendMs && !proxyMs && httpReady(4173, L"/_live/session-ready", "ready")) proxyMs = GetTickCount64() - started;
+            if (proxyMs) {
                 ready = true;
                 std::cout << "HTTP ready after " << (GetTickCount64() - started) << " ms" << std::endl;
                 std::ofstream metrics(root / L".startup-metrics.jsonl", std::ios::app);
@@ -368,7 +384,7 @@ int wmain(int argc, wchar_t** argv) {
         while (GetTickCount64() < deadline) {
             if (WaitForSingleObject(objects.ready.value, 100) == WAIT_OBJECT_0) {
                 auto elapsed = GetTickCount64() - commandStarted;
-                std::cout << "Live Desktop ready after " << elapsed << " ms. Dashboard: http://localhost:4173\n";
+                std::cout << "Live Desktop ready after " << elapsed << " ms. Use the Live Desktop window.\n";
                 std::ofstream metrics(root / L".startup-metrics.jsonl", std::ios::app);
                 metrics << "{\"event\":\"launch-ready\",\"action\":\"" << (action == L"restart" ? "restart" : "start")
                     << "\",\"reused\":" << (running && action == L"start" ? "true" : "false") << ",\"launch_to_ready_ms\":" << elapsed << "}\n";

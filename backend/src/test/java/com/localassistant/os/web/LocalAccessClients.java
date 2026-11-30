@@ -6,13 +6,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 
 public final class LocalAccessClients {
+    static final String PROOF = "synthetic-test-launch-proof";
     private static final HttpClient CLIENT = HttpClient.newHttpClient();
 
     private LocalAccessClients() {}
 
     public static String token(int port) throws Exception {
         HttpResponse<String> response = CLIENT.send(
-                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health")).GET().build(),
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health")).header(LocalAccessFilter.BRIDGE_HEADER, PROOF).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {
             throw new IllegalStateException("GET /health returned " + response.statusCode());

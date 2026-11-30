@@ -11,12 +11,14 @@ $savedLocalAppData = $env:LOCALAPPDATA
 $sentinel = $null
 $nodePath = (Get-Command node).Source
 
+. "$PSScriptRoot/local-session.ps1"
 function Assert-True($condition, $message) { if (-not $condition) { throw $message } }
 function Invoke-LocalApi([string]$Method, [string]$Path) {
-    $health = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4173/health -TimeoutSec 5
+    $headers = @{ 'X-Live-Desktop-Window' = Get-LiveDesktopProof }
+    $health = Invoke-WebRequest -Headers $headers -UseBasicParsing http://127.0.0.1:4173/health -TimeoutSec 5
     $token = [string]@($health.Headers['X-Live-Desktop-Token'])[0]
     Assert-True (-not [string]::IsNullOrWhiteSpace($token)) 'Local access token was not issued.'
-    $params = @{ Method = $Method; Uri = "http://127.0.0.1:4173$Path"; Headers = @{ 'X-Live-Desktop-Token' = $token } }
+    $params = @{ Method = $Method; Uri = "http://127.0.0.1:4173$Path"; Headers = @{ 'X-Live-Desktop-Token' = $token; 'X-Live-Desktop-Window' = $headers['X-Live-Desktop-Window'] } }
     if ($Method -eq 'Post' -or $Method -eq 'Delete') { $params.ContentType = 'application/json' }
     return Invoke-RestMethod @params
 }
@@ -81,7 +83,9 @@ try {
     $env:LOCALAPPDATA = Join-Path $testDirectory 'local-app-data'
     Invoke-Launcher start
     Assert-True (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Live Desktop\Workspace') -PathType Container) 'Launcher did not create the dedicated assistant workspace.'
-    & $nodePath (Join-Path $projectRoot 'frontend/tests/runtime-smoke.mjs')
+    $env:LIVE_DESKTOP_SMOKE_PROOF = Get-LiveDesktopProof
+    try { & $nodePath (Join-Path $projectRoot 'frontend/tests/runtime-smoke.mjs') }
+    finally { Remove-Item Env:LIVE_DESKTOP_SMOKE_PROOF }
     Assert-True ($LASTEXITCODE -eq 0) 'Built dashboard browser smoke failed.'
     $first = Read-Children
     Assert-True ((Get-Process -Id $first[1]).ProcessName -eq 'live-desktop-host') 'Production frontend is not native.'
@@ -91,7 +95,7 @@ try {
     Invoke-Launcher start
     $duplicate = Read-Children
     Assert-True (($duplicate -join ',') -eq ($first -join ',')) 'Duplicate start created new services.'
-    $health = Invoke-RestMethod http://127.0.0.1:4173/health
+    $health = Invoke-RestMethod http://127.0.0.1:4173/health -Headers @{ 'X-Live-Desktop-Window' = Get-LiveDesktopProof }
     Assert-True ($null -ne $health) 'Frontend health proxy failed.'
     Invoke-Launcher restart
     $second = Read-Children

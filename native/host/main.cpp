@@ -1,7 +1,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
-#include <winhttp.h>
+#include <iphlpapi.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,19 +16,19 @@
 #include <condition_variable>
 #include <deque>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 
 namespace fs = std::filesystem;
+void runDashboardWindow(std::wstring proof, fs::path profile);
+std::string windowProof;
+std::atomic<bool> sessionReady{false};
+DWORD expectedBackendPid = 0;
 constexpr size_t maxHeaders = 32768, maxBody = 16 * 1024 * 1024;
 struct Socket {
     SOCKET value;
     explicit Socket(SOCKET s) : value(s) {}
     ~Socket() { closesocket(value); }
-};
-struct Internet {
-    HINTERNET value;
-    explicit Internet(HINTERNET h) : value(h) {}
-    ~Internet() { if (value) WinHttpCloseHandle(value); }
 };
 struct File {
     HANDLE value;
@@ -49,12 +49,6 @@ std::wstring wide(const std::string& s) {
     if (!n && !s.empty()) throw HttpError{400, "Invalid UTF-8"};
     std::wstring result(n, L'\0');
     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), result.data(), n);
-    return result;
-}
-std::string narrow(const std::wstring& s) {
-    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr);
-    std::string result(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), result.data(), n, nullptr, nullptr);
     return result;
 }
 void sendAll(SOCKET s, const char* data, size_t size) {
@@ -162,56 +156,120 @@ std::set<std::string> hopHeaders(const std::map<std::string, std::string>& heade
 // gets the backend's real answer or error, never a proxy 502 while the reply is still being saved.
 constexpr int kApiUpstreamTimeoutMs = 120000;
 constexpr int kChatUpstreamTimeoutMs = 300000;
-void proxy(SOCKET socket, const Request& req) {
-    Internet session(WinHttpOpen(L"LiveDesktopHost/1", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0));
-    if (!session.value) throw HttpError{502, "Unable to initialize API proxy"};
-    const bool chat = req.method == "POST" && req.target.substr(0, req.target.find('?')) == "/api/chat";
-    const int upstreamTimeout = chat ? kChatUpstreamTimeoutMs : kApiUpstreamTimeoutMs;
-    WinHttpSetTimeouts(session.value, 2000, 2000, upstreamTimeout, upstreamTimeout);
-    Internet connection(WinHttpConnect(session.value, L"127.0.0.1", 4317, 0));
-    auto method = wide(req.method), target = wide(req.target);
-    Internet request(connection.value ? WinHttpOpenRequest(connection.value, method.c_str(), target.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_ESCAPE_DISABLE) : nullptr);
-    if (!request.value) throw HttpError{502, "Unable to connect API proxy"};
-    DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    if (!WinHttpSetOption(request.value, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))) throw HttpError{502, "Unable to configure API proxy"};
-    std::string headers; auto hop = hopHeaders(req.headers);
+// Authenticate the server end of the actual connected socket before writing a credential or request body.
+// The connection stays bound to this peer even if a different process later takes the listening port.
+DWORD backendPeer(SOCKET connection) {
+    sockaddr_in local{};
+    int length = sizeof(local);
+    if (getsockname(connection, reinterpret_cast<sockaddr*>(&local), &length)) return 0;
+    for (ULONG family : { AF_INET, AF_INET6 }) {
+        DWORD size = 0;
+        if (GetExtendedTcpTable(nullptr, &size, FALSE, family, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) != ERROR_INSUFFICIENT_BUFFER) continue;
+        std::vector<BYTE> data(size);
+        if (GetExtendedTcpTable(data.data(), &size, FALSE, family, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) != NO_ERROR) continue;
+        if (family == AF_INET) {
+            auto table = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(data.data());
+            for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+                const auto& row = table->table[i];
+                if (row.dwState == MIB_TCP_STATE_ESTAB && row.dwLocalAddr == local.sin_addr.s_addr && row.dwRemoteAddr == local.sin_addr.s_addr &&
+                    row.dwLocalPort == htons(4317) && row.dwRemotePort == local.sin_port) return row.dwOwningPid;
+            }
+        } else {
+            IN6_ADDR mapped{}; mapped.u.Byte[10] = mapped.u.Byte[11] = 0xff;
+            memcpy(mapped.u.Byte + 12, &local.sin_addr, 4);
+            auto table = reinterpret_cast<MIB_TCP6TABLE_OWNER_PID*>(data.data());
+            for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+                const auto& row = table->table[i];
+                if (row.dwState == MIB_TCP_STATE_ESTAB && !memcmp(row.ucLocalAddr, &mapped, 16) && !memcmp(row.ucRemoteAddr, &mapped, 16) &&
+                    row.dwLocalPort == htons(4317) && row.dwRemotePort == local.sin_port) return row.dwOwningPid;
+            }
+        }
+    }
+    return 0;
+}
+
+std::vector<BYTE> tokenUser(HANDLE process) {
+    HANDLE token{};
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return {};
+    File owned(token);
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::vector<BYTE> result(size);
+    if (!size || !GetTokenInformation(token, TokenUser, result.data(), size, &size)) return {};
+    return result;
+}
+
+bool trustedBackend(SOCKET connection) {
+    const DWORD pid = backendPeer(connection);
+    if (!pid || (expectedBackendPid && pid != expectedBackendPid)) return false;
+    File process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    if (!process.value) return false;
+    static const auto owner = tokenUser(GetCurrentProcess());
+    auto peer = tokenUser(process.value);
+    return !owner.empty() && !peer.empty() &&
+        EqualSid(reinterpret_cast<const TOKEN_USER*>(owner.data())->User.Sid,
+                 reinterpret_cast<const TOKEN_USER*>(peer.data())->User.Sid);
+}
+
+void proxy(SOCKET client, const Request& req) {
+    Socket upstream(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    sockaddr_in address{}; address.sin_family = AF_INET; address.sin_port = htons(4317);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (upstream.value == INVALID_SOCKET || connect(upstream.value, reinterpret_cast<sockaddr*>(&address), sizeof(address))
+        || !trustedBackend(upstream.value)) throw HttpError{502, "Authenticated local backend unavailable"};
+    const int timeout = req.method == "POST" && req.target.substr(0, req.target.find('?')) == "/api/chat"
+        ? kChatUpstreamTimeoutMs : kApiUpstreamTimeoutMs;
+    if (setsockopt(upstream.value, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout)) ||
+        setsockopt(upstream.value, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout)))
+        throw HttpError{502, "Cannot configure API timeout"};
+    auto hop = hopHeaders(req.headers);
+    std::string headers = req.method + " " + req.target + " HTTP/1.1\r\nHost: 127.0.0.1:4317\r\nConnection: close\r\n";
     for (const auto& [name, value] : req.headers) {
-        // Browsers never get to set the bridge header; only this host adds it, and only for /health.
-        if (!hop.contains(name) && name != "host" && name != "content-length" && name != "expect" && name != "x-live-desktop-bridge") headers += name + ": " + value + "\r\n";
+        if (!hop.contains(name) && name != "host" && name != "content-length" && name != "expect" &&
+            name != "x-live-desktop-bridge" && name != "x-live-desktop-window") headers += name + ": " + value + "\r\n";
     }
-    if (req.target.substr(0, req.target.find('?')) == "/health") {
-        char secret[256]; DWORD secretLength = GetEnvironmentVariableA("LIVE_DESKTOP_BRIDGE_SECRET", secret, sizeof(secret));
-        if (secretLength > 0 && secretLength < sizeof(secret)) headers += "X-Live-Desktop-Bridge: " + std::string(secret, secretLength) + "\r\n";
-    }
-    auto wh = wide(headers);
-    if (!WinHttpSendRequest(request.value, wh.c_str(), static_cast<DWORD>(wh.size()), req.body.empty() ? nullptr : const_cast<char*>(req.body.data()), static_cast<DWORD>(req.body.size()), static_cast<DWORD>(req.body.size()), 0)
-        || !WinHttpReceiveResponse(request.value, nullptr)) throw HttpError{502, "Backend unavailable at 127.0.0.1:4317; check .backend-preview.err.log"};
-    DWORD status = 0, size = sizeof(status);
-    if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size, nullptr)) throw HttpError{502, "Invalid backend response"};
-    size = 0; WinHttpQueryHeaders(request.value, WINHTTP_QUERY_RAW_HEADERS_CRLF, nullptr, nullptr, &size, nullptr);
-    if (size > 65536) throw HttpError{502, "Backend headers too large"};
-    std::wstring raw(size / sizeof(wchar_t), L'\0');
-    if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_RAW_HEADERS_CRLF, nullptr, raw.data(), &size, nullptr)) throw HttpError{502, "Cannot read backend headers"};
-    auto text = narrow(raw); std::vector<std::pair<std::string, std::string>> responseHeaders;
+    if (req.target.substr(0, req.target.find('?')) == "/health")
+        headers += "X-Live-Desktop-Bridge: " + windowProof + "\r\n";
+    headers += "Content-Length: " + std::to_string(req.body.size()) + "\r\n\r\n";
+    sendAll(upstream.value, headers);
+    sendAll(upstream.value, req.body);
+    Reader reader{upstream.value, {}};
+    std::string status;
+    std::vector<std::pair<std::string, std::string>> fields;
     std::map<std::string, std::string> lookup;
-    auto start = text.find("\r\n") + 2;
-    for (;;) {
-        auto end = text.find("\r\n", start);
-        if (end == std::string::npos || end == start) break;
-        auto line = text.substr(start, end - start); auto colon = line.find(':');
-        if (colon != std::string::npos) { auto name = lower(line.substr(0, colon)), value = trim(line.substr(colon + 1)); responseHeaders.emplace_back(name, value); lookup[name] = value; }
-        start = end + 2;
-    }
-    hop = hopHeaders(lookup);
-    // WinHTTP decodes transfer framing. Close-delimited streaming avoids buffering large API responses.
-    std::string outgoing = "HTTP/1.1 " + std::to_string(status) + " Response\r\nConnection: close\r\n";
-    for (const auto& [name, value] : responseHeaders) if (!hop.contains(name) && name != "content-length") outgoing += name + ": " + value + "\r\n";
-    if (req.method == "HEAD" && lookup.contains("content-length")) outgoing += "content-length: " + lookup["content-length"] + "\r\n";
-    sendAll(socket, outgoing + "\r\n");
+    try {
+        status = reader.line(8192);
+        if (!status.starts_with("HTTP/1.1 ") && !status.starts_with("HTTP/1.0 "))
+            throw HttpError{502, "Invalid backend status"};
+        size_t total = status.size();
+        for (;;) {
+            auto line = reader.line(65536);
+            total += line.size() + 2;
+            if (total > 65536) throw HttpError{502, "Backend headers too large"};
+            if (line.empty()) break;
+            auto colon = line.find(':');
+            if (colon == std::string::npos || !token(line.substr(0, colon))) throw HttpError{502, "Invalid backend header"};
+            auto name = lower(line.substr(0, colon)), value = trim(line.substr(colon + 1));
+            if ((name == "content-length" || name == "transfer-encoding") && lookup.contains(name))
+                throw HttpError{502, "Ambiguous backend framing"};
+            fields.emplace_back(name, value);
+            lookup[name] = value;
+        }
+    } catch (const HttpError&) { throw HttpError{502, "Invalid or incomplete backend headers"}; }
+    if (lookup.contains("transfer-encoding") && (lookup.contains("content-length") ||
+        lower(lookup["transfer-encoding"]) != "chunked")) throw HttpError{502, "Unsupported backend framing"};
+    if (req.target == "/health" && status.starts_with("HTTP/1.1 200 ") &&
+        lookup.contains("x-live-desktop-token") && lookup["x-live-desktop-token"].size() == 64) sessionReady = true;
+    auto omit = hopHeaders(lookup);
+    std::string responseHeaders = status + "\r\nConnection: close\r\n";
+    for (const auto& [name, value] : fields)
+        if (!omit.contains(name) || name == "transfer-encoding") responseHeaders += name + ": " + value + "\r\n";
+    sendAll(client, responseHeaders + "\r\n");
     if (req.method == "HEAD") return;
-    char buffer[65536]; DWORD read = 0;
-    // Once headers have been sent, an upstream error closes the connection, never sends a second response.
-    while (WinHttpReadData(request.value, buffer, sizeof(buffer), &read) && read) sendAll(socket, buffer, read);
+    sendAll(client, reader.buffer);
+    char buffer[65536];
+    int count;
+    while ((count = recv(upstream.value, buffer, sizeof(buffer), 0)) > 0) sendAll(client, buffer, count);
 }
 std::string decode(std::string path) {
     std::string result;
@@ -241,9 +299,18 @@ void serve(SOCKET socket, const Request& req, const fs::path& root) {
     auto path = req.target.substr(0, req.target.find('?'));
     // Validate encoding before forwarding, and require canonical API route spelling.
     auto decoded = decode(path);
+    if (path == "/_live/ready" && req.method == "GET") { response(socket, 200, "live-desktop-host/1"); return; }
+    if (path == "/_live/session-ready" && req.method == "GET") {
+        if (sessionReady.load()) response(socket, 200, "ready");
+        else response(socket, 503, "starting");
+        return;
+    }
+    auto proof = req.headers.find("x-live-desktop-window");
+    if (proof == req.headers.end() || proof->second != windowProof) {
+        response(socket, 403, "Open Live Desktop with its launcher."); return;
+    }
     if (path == "/health" || path == "/api" || path.starts_with("/api/")) { proxy(socket, req); return; }
     if (req.method != "GET" && req.method != "HEAD") { response(socket, 405, "Method not allowed"); return; }
-    if (path == "/_live/ready") { response(socket, 200, "live-desktop-host/1", req.method == "HEAD"); return; }
     fs::path target = root / fs::path(wide(decoded.substr(1)));
     target = fs::weakly_canonical(target);
     if (!inside(root, target)) { response(socket, 403, "Path outside frontend"); return; }
@@ -291,7 +358,16 @@ void serve(SOCKET socket, const Request& req, const fs::path& root) {
 }
 int wmain(int argc, wchar_t** argv) {
     try {
-        if (argc != 3 || std::wstring(argv[1]) != L"--root") throw std::runtime_error("Usage: live-desktop-host --root WORKSPACE");
+        bool showWindow = argc == 4 && std::wstring(argv[3]) == L"--window";
+        if ((argc != 3 && !showWindow) || std::wstring(argv[1]) != L"--root") throw std::runtime_error("Usage: live-desktop-host --root WORKSPACE");
+        char secret[65]{};
+        if (GetEnvironmentVariableA("LIVE_DESKTOP_BRIDGE_SECRET", secret, sizeof(secret)) != 64 ||
+            !std::all_of(secret, secret + 64, [](unsigned char c) { return std::isxdigit(c); }))
+            throw std::runtime_error("Launch proof is missing or invalid.");
+        windowProof.assign(secret, 64);
+        wchar_t pidText[32]{};
+        if (GetEnvironmentVariableW(L"LIVE_DESKTOP_BACKEND_PID", pidText, 32))
+            expectedBackendPid = std::stoul(pidText);
         auto root = fs::canonical(fs::path(argv[2]) / L"frontend/dist/client");
         if (!fs::is_regular_file(root / L"index.html") || !inside(root, fs::canonical(root / L"index.html"))) throw std::runtime_error("Missing or invalid frontend/dist/client/index.html; rebuild production artifacts");
         WSADATA data{}; if (WSAStartup(MAKEWORD(2, 2), &data)) throw std::runtime_error("Cannot initialize native host network");
@@ -300,6 +376,12 @@ int wmain(int argc, wchar_t** argv) {
         setsockopt(listener.value, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*>(&exclusive), sizeof(exclusive));
         sockaddr_in address{}; address.sin_family = AF_INET; address.sin_port = htons(4173); address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         if (bind(listener.value, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener.value, SOMAXCONN)) throw std::runtime_error("Cannot bind 127.0.0.1:4173 (socket error " + std::to_string(WSAGetLastError()) + "); stop the existing listener explicitly");
+        if (showWindow) {
+            wchar_t local[32768]{};
+            DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", local, 32768);
+            if (!size || size >= 32768) throw std::runtime_error("Local profile directory unavailable.");
+            std::thread(runDashboardWindow, wide(windowProof), fs::path(local) / L"Live Desktop" / L"WebView2").detach();
+        }
         std::mutex mutex; std::condition_variable available; std::deque<SOCKET> queue;
         // Fixed worker count and bounded queue prevent unbounded threads and memory growth.
         for (int i = 0; i < 16; ++i) std::thread([&] {

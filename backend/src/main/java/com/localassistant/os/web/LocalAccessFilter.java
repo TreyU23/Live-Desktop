@@ -45,7 +45,7 @@ public class LocalAccessFilter extends OncePerRequestFilter {
     /**
      * @param bridgeSecret per-launch secret shared by the launcher, the native host and this backend. When it is
      *     set, {@code /health} hands out the API token only to a caller that presents it, so another local web
-     *     page cannot read the token. Empty (development) keeps the loopback-only behavior.
+     *     page cannot read the token. An empty secret disables token issuance.
      */
     public LocalAccessFilter(@Value("${LIVE_DESKTOP_BRIDGE_SECRET:}") String bridgeSecret) {
         this.bridgeSecret = bridgeSecret == null ? new byte[0] : bridgeSecret.getBytes(StandardCharsets.UTF_8);
@@ -98,7 +98,7 @@ public class LocalAccessFilter extends OncePerRequestFilter {
     }
 
     private boolean bridgeAuthorized(String provided) {
-        if (bridgeSecret.length == 0) return true;
+        if (bridgeSecret.length == 0) return false;
         return provided != null && MessageDigest.isEqual(bridgeSecret, provided.getBytes(StandardCharsets.UTF_8));
     }
 
