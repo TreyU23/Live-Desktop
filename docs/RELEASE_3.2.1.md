@@ -34,6 +34,10 @@ Once published, the same archive is available as `com.localassistant:live-deskto
 
 ## Evidence limits
 
-The code changes were checked as they were made. The release-specific build and package checks are reported below; test suites are not re-run solely for the release. A source review does not establish behavior with authenticated assistant accounts, real iCloud or music accounts, Phone Link devices, physical radio changes, independent Windows users, screen readers, or actual browser zoom.
+The release was reviewed by targeted static reading of the workspace, approval, local API and native-host changes, not by a formal security scan. That review found no additional release blocker; the workspace configuration denylist remains intentionally incomplete, as described above.
+
+On Windows, the native binaries compiled, the backend 3.2.1 JAR packaged, runtime extraction/CDS preparation completed, and the frontend plus Sites build succeeded. Backend and frontend test suites were not re-run for this release. The native build emitted MSB8028 shared-intermediate-directory warnings; compilation completed. The final ZIP is packaged with the Java 21 runtime and its manifest; its checksum is attached and recorded in the signed release tag.
+
+The packaged dashboard smoke loaded through the native host, reached the local backend/system API, and reported no page errors. The broader `test-production-startup.ps1` run did not finish cleanly: after the runtime and lifecycle checks it reported a missing artifact in its isolated missing-artifact scenario. Trey manually reviewed process behavior for this release. The script result is not reported as a pass. No authenticated assistant, iCloud, or music service, Phone Link device, physical radio change, independent Windows user, screen reader, or actual browser zoom was verified.
 
 Changes since 3.1.3: https://github.com/TreyU23/Live-Desktop/compare/v3.1.3...v3.2.1
