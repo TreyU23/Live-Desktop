@@ -19,7 +19,6 @@ import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -33,11 +32,6 @@ public class AnthropicAgent {
     static final String API_VERSION = "2023-06-01";
     /** Output budget per model call. Thinking counts toward it, so it is generous. */
     static final int MAX_OUTPUT_TOKENS = 32_000;
-    /** Status codes worth one retry: timeouts, conflicts, rate limits, overload and server errors. */
-    private static final Set<Integer> kRetryableStatus = Set.of(408, 409, 429, 500, 502, 503, 504, 529);
-    private static final Duration kRetryBackoff = Duration.ofMillis(750);
-    static final String kTruncatedNote = "(This reply was cut off because it reached the length limit. Ask me to continue, or for a shorter answer.)";
-    static final String kTruncatedWithoutText = "My reply reached the length limit before I could finish it, so nothing was done. Try a shorter request or split it into steps.";
 
     /** Sends one request; separated so tests can replace the network. */
     @FunctionalInterface
@@ -127,8 +121,8 @@ public class AnthropicAgent {
                 if ("max_tokens".equals(stopReason)) {
                     // Thinking shares the output budget, so the cut can land in thinking, text or a tool call (issue #28).
                     return text.isEmpty()
-                            ? kTruncatedWithoutText
-                            : text.toString().stripTrailing() + "\n\n" + kTruncatedNote;
+                            ? AssistantAgent.kTruncatedWithoutText
+                            : text.toString().stripTrailing() + "\n\n" + AssistantAgent.kTruncatedNote;
                 }
                 if (text.isEmpty() && "refusal".equals(stopReason)) {
                     return "Claude declined to answer this request.";
@@ -181,9 +175,10 @@ public class AnthropicAgent {
         for (int attempt = 1; ; attempt++) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) throw new AssistantAgent.AgentDeadlineException();
-            int attemptsLeft = AssistantAgent.MODEL_CALL_ATTEMPTS - attempt + 1;
+            // A timed-out call is never re-sent (below), so retries only follow quick failures and
+            // every attempt may use all the time left; a long, slow reply is not cut at half (issue #37).
             HttpRequest request = HttpRequest.newBuilder(MESSAGES_ENDPOINT)
-                    .timeout(Duration.ofNanos(Math.max(1, remaining / attemptsLeft)))
+                    .timeout(Duration.ofNanos(Math.max(1, remaining)))
                     .header("x-api-key", key)
                     .header("anthropic-version", API_VERSION)
                     .header("content-type", "application/json")
@@ -196,12 +191,13 @@ public class AnthropicAgent {
             } catch (HttpTimeoutException error) {
                 ProfileLifecycle.rethrowIfDeleted(error);
                 if (System.nanoTime() >= deadline) throw new AssistantAgent.AgentDeadlineException();
-                if (attempt < AssistantAgent.MODEL_CALL_ATTEMPTS) continue;
+                // The model may still be generating, and billing, the abandoned call; sending the whole
+                // request again would pay for it twice, so a timeout is reported, not retried.
                 throw new AnthropicApiException(0, "timeout", error);
             } catch (IOException error) {
                 ProfileLifecycle.rethrowIfDeleted(error);
                 if (System.nanoTime() >= deadline) throw new AssistantAgent.AgentDeadlineException();
-                if (attempt < AssistantAgent.MODEL_CALL_ATTEMPTS) { pause(deadline); continue; }
+                if (attempt < AssistantAgent.MODEL_CALL_ATTEMPTS) { AssistantAgent.pauseBeforeRetry(deadline); continue; }
                 throw new AnthropicApiException(0, "connection_error", error);
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
@@ -217,8 +213,8 @@ public class AnthropicAgent {
                     throw new AnthropicApiException(502, "invalid_response", null);
                 }
             }
-            if (kRetryableStatus.contains(status) && attempt < AssistantAgent.MODEL_CALL_ATTEMPTS) {
-                pause(deadline);
+            if (AssistantAgent.RETRYABLE_STATUS.contains(status) && attempt < AssistantAgent.MODEL_CALL_ATTEMPTS) {
+                AssistantAgent.pauseBeforeRetry(deadline);
                 continue;
             }
             throw new AnthropicApiException(status, errorType(response.body()), null);
@@ -232,15 +228,6 @@ public class AnthropicAgent {
             return type.matches("[a-z_]{1,64}") ? type : "";
         } catch (Exception ignored) {
             return "";
-        }
-    }
-
-    private static void pause(long deadline) {
-        long wait = Math.min(kRetryBackoff.toNanos(), Math.max(0, (deadline - System.nanoTime()) / 4));
-        try {
-            Thread.sleep(Duration.ofNanos(wait));
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
         }
     }
 

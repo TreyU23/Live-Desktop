@@ -227,6 +227,17 @@ int supervise(const fs::path& root, Objects& objects) {
     for (;;) {
         ULONGLONG started = GetTickCount64();
         preflight(root);
+        auto localAppData = env(L"LOCALAPPDATA");
+        fs::path workspace;
+        std::error_code workspaceError;
+        if (fs::path(localAppData).is_absolute()) {
+            workspace = fs::path(localAppData) / L"Live Desktop" / L"Workspace";
+            fs::create_directories(workspace, workspaceError);
+        }
+        if (workspace.empty() || workspaceError) {
+            std::cerr << "Assistant workspace unavailable; workspace tools will be disabled." << std::endl;
+            workspace.clear();
+        }
         auto java = runtime(root);
         if (firstLaunch) { portAvailable(4317); portAvailable(4173); firstLaunch = false; }
         else waitForReleasedPorts();
@@ -234,7 +245,7 @@ int supervise(const fs::path& root, Objects& objects) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{}; limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         require(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)), "Cannot configure owned process cleanup");
         // Backend working directory preserves ../.env and ../data semantics.
-        SetEnvironmentVariableW(L"WORKSPACE_ROOT", root.c_str());
+        SetEnvironmentVariableW(L"WORKSPACE_ROOT", workspace.c_str());
         SetEnvironmentVariableW(L"LIVE_DESKTOP_ROOT", root.generic_wstring().c_str());
         SetEnvironmentVariableW(L"LIVE_DESKTOP_BRIDGE_SECRET", randomHexSecret().c_str());
         SetEnvironmentVariableW(L"HOST", L"127.0.0.1"); SetEnvironmentVariableW(L"PORT", L"4317");
@@ -252,7 +263,7 @@ int supervise(const fs::path& root, Objects& objects) {
         javaArgs.insert(javaArgs.end(), {L"-jar", L"live-desktop-backend.jar", L"--spring.config.import=optional:file:" + root.generic_wstring() + L"/.env[.properties]",
             // Command-line arguments outrank every imported config file, so a hostile or mistaken .env cannot rebind
             // the backend or widen the assistant workspace.
-            L"--server.address=127.0.0.1", L"--server.port=4317", L"--assistant.workspace-root=" + root.generic_wstring()});
+            L"--server.address=127.0.0.1", L"--server.port=4317", L"--assistant.workspace-root=" + workspace.generic_wstring()});
         auto backend = child(java, javaArgs, deployment, job.value, root / L".backend-preview.out.log", root / L".backend-preview.err.log");
         auto frontend = child(root / L"native/build/Release/live-desktop-host.exe", {L"--root", root.wstring()}, root, job.value, root / L".frontend-preview.out.log", root / L".frontend-preview.err.log");
         std::cout << "Backend PID " << GetProcessId(backend.value) << ", frontend PID " << GetProcessId(frontend.value) << std::endl;

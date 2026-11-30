@@ -8,6 +8,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,10 +51,15 @@ public class ActionService {
 
     public AssistantAction propose(String kind, Map<String, Object> arguments, String reason) throws IOException {
         validate(kind, arguments);
-        String approvalKey = approvalKey(kind, arguments);
+        Map<String, Object> storedArguments = arguments;
+        if (kind.equals("workspace_write_file")) {
+            storedArguments = new LinkedHashMap<>(arguments);
+            storedArguments.put("workspaceId", workspace.approvalWorkspaceId());
+        }
+        String approvalKey = approvalKey(kind, storedArguments);
         boolean previouslyApproved = hasPreviousApproval(approvalKey);
         AssistantAction action = store.addAction(
-                kind, arguments, requireString(reason, "reason", 1, 2_000));
+                kind, storedArguments, requireString(reason, "reason", 1, 2_000));
         return previouslyApproved ? approve(action.id()) : action;
     }
 
@@ -125,8 +131,12 @@ public class ActionService {
     private String approvalKey(String kind, Map<String, Object> arguments) throws IOException {
         return switch (kind) {
             case "workspace_write_file" -> {
+                String workspaceId = workspace.approvalWorkspaceId();
+                if (!workspaceId.equals(arguments.get("workspaceId"))) {
+                    throw new IllegalArgumentException("The assistant workspace changed. Propose this write again for approval.");
+                }
                 Path path = workspace.resolveWritablePath(String.valueOf(arguments.get("path")));
-                yield kind + ":" + workspace.root().relativize(path).normalize().toString()
+                yield kind + ":" + workspaceId + ":" + workspace.root().relativize(path).normalize().toString()
                         .toLowerCase(Locale.ROOT) + ":" + contentHash(arguments);
             }
             case "browser_open_url" -> kind + ":"
@@ -144,6 +154,9 @@ public class ActionService {
 
     private Object execute(AssistantAction action) throws IOException {
         if (action.kind().equals("workspace_write_file")) {
+            if (!workspace.approvalWorkspaceId().equals(action.arguments().get("workspaceId"))) {
+                throw new IllegalArgumentException("The assistant workspace changed. Propose this write again for approval.");
+            }
             String candidate = String.valueOf(action.arguments().get("path"));
             String content = String.valueOf(action.arguments().get("content"));
             Path path = workspace.resolveWritablePath(candidate);
@@ -153,14 +166,14 @@ public class ActionService {
         }
         if (action.kind().equals("browser_open_url")) {
             URI uri = parseWebUri(String.valueOf(action.arguments().get("url")));
-            if (!System.getProperty("os.name", "").toLowerCase().contains("windows")) {
+            if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows")) {
                 throw new IllegalStateException("The browser launcher is currently implemented for Windows only.");
             }
             return systemControls.open("browser.openUrl", uri.toString());
         }
         if (action.kind().equals("windows_open_uri")) {
             String uri = parseWindowsUri(String.valueOf(action.arguments().get("uri")));
-            if (!System.getProperty("os.name", "").toLowerCase().contains("windows")) {
+            if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows")) {
                 throw new IllegalStateException("Windows settings are available on Windows only.");
             }
             return systemControls.open("windows.openUri", uri);

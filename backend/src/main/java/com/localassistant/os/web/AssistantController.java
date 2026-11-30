@@ -21,6 +21,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -76,16 +77,26 @@ public class AssistantController {
         return Map.of("status", "ok", "provider", provider.id(), "assistantConfigured", agent.configured(provider));
     }
 
+    /**
+     * The profile's settings plus the names of any state files that were set aside because they could not
+     * be read, so the UI can say the data was preserved. Names only, never paths.
+     */
+    private Map<String, Object> settingsWithRecovery() {
+        Map<String, Object> settings = new java.util.LinkedHashMap<>(agent.settings());
+        settings.put("stateRecovery", Map.of("files", store.recoveredFiles()));
+        return settings;
+    }
+
     @GetMapping("/api/profile/settings")
     public Map<String, Object> profileSettings() {
-        return agent.settings();
+        return settingsWithRecovery();
     }
 
     @PostMapping("/api/profile/assistant-provider")
     public ResponseEntity<?> saveAssistantProvider(@RequestBody AssistantProviderRequest request) {
         try {
             profileCredentials.saveProvider(AssistantProvider.fromId(request.provider()));
-            return ResponseEntity.ok(agent.settings());
+            return ResponseEntity.ok(settingsWithRecovery());
         } catch (Exception error) {
             return ResponseEntity.badRequest().body(error(error));
         }
@@ -114,7 +125,7 @@ public class AssistantController {
     private ResponseEntity<?> saveProfileKey(AssistantProvider provider, ApiKeyRequest request) {
         try {
             profileCredentials.saveKey(provider, request == null ? null : request.apiKey());
-            return ResponseEntity.ok(agent.settings());
+            return ResponseEntity.ok(settingsWithRecovery());
         } catch (Exception error) {
             return ResponseEntity.badRequest().body(error(error));
         }
@@ -123,7 +134,7 @@ public class AssistantController {
     private ResponseEntity<?> deleteProfileKey(AssistantProvider provider) {
         try {
             profileCredentials.clearKey(provider);
-            return ResponseEntity.ok(agent.settings());
+            return ResponseEntity.ok(settingsWithRecovery());
         } catch (Exception error) {
             return ResponseEntity.badRequest().body(error(error));
         }
@@ -376,7 +387,7 @@ public class AssistantController {
     public ResponseEntity<?> openMusicExternally(
             @RequestParam(required = false, defaultValue = "apple") String provider) {
         try {
-            String normalized = provider == null ? "apple" : provider.trim().toLowerCase();
+            String normalized = provider == null ? "apple" : provider.trim().toLowerCase(Locale.ROOT);
             if ("spotify".equals(normalized)) {
                 var action = actions.propose(
                         "windows_open_uri",

@@ -29,11 +29,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 @Service
 public class SystemService {
+    private static final Pattern kPercent = Pattern.compile("(?<![\\d.])(\\d{1,3})%");
     private static final Duration BATTERY_CACHE_TTL = Duration.ofMinutes(5);
+    static final Duration BATTERY_RETRY_AFTER = Duration.ofSeconds(30);
     // Bridge results never change while the process runs, so a successful read is kept forever.
     // A failed read (e.g. the bridge is still starting at boot) is retried after this delay.
     static final Duration WINDOWS_DETAILS_RETRY_AFTER = Duration.ofSeconds(30);
@@ -79,7 +83,8 @@ public class SystemService {
     private final IoRateTracker ioRateTracker = new IoRateTracker();
 
     public SystemService(AssistantProperties properties, WindowsSystemControlService systemControls) {
-        workspaceRoot = Path.of(properties.getWorkspaceRoot()).toAbsolutePath().normalize();
+        workspaceRoot = Optional.ofNullable(WorkspaceService.configuredRoot(properties.getWorkspaceRoot()))
+                .orElseGet(properties::installRoot);
         this.systemControls = systemControls;
         this.bridge = systemControls.bridge();
     }
@@ -378,18 +383,36 @@ public class SystemService {
     }
 
     private Optional<Integer> readBatteryPercent(JsonNode root) {
+        return batteryPercent(root);
+    }
+
+    /**
+     * Phone Link writes an Adaptive Card, not a data record. The phone's battery is the only
+     * Container whose tooltip names a percentage ("Battery 78% remaining") and whose child
+     * TextBlock shows that same percentage. Anything under a notification "preview" is message
+     * text and is never read, so a "50%" in a message cannot pass as the battery level.
+     * Returns empty (shown as unavailable) when the card has no such container.
+     */
+    static Optional<Integer> batteryPercent(JsonNode root) {
         try {
             ArrayDeque<JsonNode> queue = new ArrayDeque<>();
             queue.add(root);
             while (!queue.isEmpty()) {
                 JsonNode current = queue.removeFirst();
-                if (current.isTextual()) {
-                    String value = current.asText().trim();
-                    if (value.matches("\\d{1,3}%")) {
-                        int percent = Integer.parseInt(value.substring(0, value.length() - 1));
-                        return Optional.of(Math.max(0, Math.min(100, percent)));
+                if (current.isObject()) {
+                    Matcher tooltip = kPercent.matcher(current.path("tooltip").asText(""));
+                    if (tooltip.find()) {
+                        for (JsonNode child : current.path("items")) {
+                            String text = child.path("text").asText("").trim();
+                            if (text.equals(tooltip.group(1) + "%") && Integer.parseInt(tooltip.group(1)) <= 100) {
+                                return Optional.of(Integer.parseInt(tooltip.group(1)));
+                            }
+                        }
                     }
-                } else if (current.isContainerNode()) {
+                    current.properties().forEach(entry -> {
+                        if (!"preview".equalsIgnoreCase(entry.getKey())) queue.addLast(entry.getValue());
+                    });
+                } else if (current.isArray()) {
                     current.elements().forEachRemaining(queue::addLast);
                 }
             }
@@ -624,29 +647,33 @@ public class SystemService {
 
     private BatteryInfo batteryInfo() {
         CachedBattery current = cachedBattery;
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         if (current != null && now.isBefore(current.expiresAt())) {
             return current.value();
         }
         synchronized (batteryLock) {
             current = cachedBattery;
-            now = Instant.now();
+            now = clock.instant();
             if (current != null && now.isBefore(current.expiresAt())) {
                 return current.value();
             }
-            BatteryInfo value = readBatteryInfo();
-            cachedBattery = new CachedBattery(value, now.plus(BATTERY_CACHE_TTL));
-            return value;
+            current = readBatteryInfo(now);
+            cachedBattery = current;
+            return current.value();
         }
     }
 
-    private BatteryInfo readBatteryInfo() {
-        if (!isWindows()) return new BatteryInfo(false, null, "Unavailable");
+    private CachedBattery readBatteryInfo(Instant now) {
+        if (!isWindows()) return new CachedBattery(new BatteryInfo(false, null, "Unavailable"), now.plus(BATTERY_CACHE_TTL));
         Map<String, Object> result = bridge.request("power.snapshot", Map.of());
         boolean available = Boolean.TRUE.equals(result.get("available"));
         Object percent = result.get("percent");
-        return new BatteryInfo(available, percent instanceof Number value ? value.intValue() : null,
+        BatteryInfo value = new BatteryInfo(available, percent instanceof Number number ? number.intValue() : null,
                 String.valueOf(result.getOrDefault("detail", "Unavailable")));
+        // A real reading always carries a "percent" key (null on a desktop). A bridge that is still
+        // starting, busy or failed answers without one; retry that soon instead of pinning it for minutes.
+        Duration keepFor = result.containsKey("percent") ? BATTERY_CACHE_TTL : BATTERY_RETRY_AFTER;
+        return new CachedBattery(value, now.plus(keepFor));
     }
 
     private boolean isWindows() {

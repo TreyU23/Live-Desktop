@@ -168,4 +168,119 @@ class StateStoreTest {
         assertThat(all.stream().filter(a -> !a.status().equals("pending")).count()).isEqualTo(StateStore.MAX_FINISHED_ACTIONS);
         assertThat(all).extracting(a -> a.id()).contains(pending.id());
     }
+
+    // A damaged assistant-state.json must not take the profile down (issue #38).
+    private Path stateFile() { return directory.resolve("assistant-state.json"); }
+    private java.util.List<Path> asideFiles() throws Exception {
+        try (var files = java.nio.file.Files.list(directory)) {
+            return files.filter(path -> path.getFileName().toString().startsWith("assistant-state.json.corrupt-")).toList();
+        }
+    }
+
+    @Test void missingListsLoadAsEmpty() throws Exception {
+        java.nio.file.Files.writeString(stateFile(), "{\"version\":1,\"memories\":[{\"id\":\"m1\",\"content\":\"kept\",\"category\":\"fact\",\"createdAt\":\"t\",\"updatedAt\":\"t\"}]}");
+        var store = store();
+        assertThat(store.memories()).hasSize(1);
+        assertThat(store.actions()).isEmpty();
+        assertThat(store.conversationSummaries()).isEmpty();
+        store.addAction("remember", Map.of("content", "x", "category", "fact"), "still works");
+        assertThat(asideFiles()).isEmpty();
+    }
+
+    @Test void damagedFilesAreSetAsideAndTheProfileStartsEmpty() throws Exception {
+        byte[][] damaged = {
+            "{\"version\":1,\"conversations\":[".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            new byte[0],
+            "not json at all".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            "{\"version\":1,\"actions\":\"oops\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            new byte[]{'{', '"', (byte) 0xC3, (byte) 0x28, '"', '}'},
+        };
+        for (byte[] content : damaged) {
+            for (Path old : asideFiles()) java.nio.file.Files.delete(old);
+            java.nio.file.Files.write(stateFile(), content);
+            var store = store();
+
+            assertThat(store.memories()).isEmpty();
+            assertThat(stateFile()).doesNotExist();
+            assertThat(asideFiles()).hasSize(1);
+            assertThat(java.nio.file.Files.readAllBytes(asideFiles().getFirst())).isEqualTo(content);
+            // The failure is not repeated on every request, and the next write starts a clean file.
+            store.addMemory("fresh start", "fact");
+            assertThat(store().memories()).extracting(m -> m.content()).containsExactly("fresh start");
+            assertThat(asideFiles()).hasSize(1);
+            java.nio.file.Files.delete(stateFile());
+        }
+    }
+
+    @Test void aFileFromAnotherVersionIsNeverMovedOrOverwritten() throws Exception {
+        String future = "{\"version\":2,\"conversations\":[],\"memories\":[],\"actions\":[]}";
+        java.nio.file.Files.writeString(stateFile(), future);
+        var store = store();
+
+        assertThatThrownBy(store::memories).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> store.addMemory("must not overwrite", "fact")).isInstanceOf(IllegalStateException.class);
+        assertThat(java.nio.file.Files.readString(stateFile())).isEqualTo(future);
+        assertThat(asideFiles()).isEmpty();
+    }
+
+    @Test void actionsLeftApprovedByAnInterruptedRunLoadAsFailed() throws Exception {
+        var first = store();
+        var pending = first.addAction("remember", Map.of("content", "p", "category", "fact"), "stays pending");
+        var interrupted = first.addAction("remember", Map.of("content", "i", "category", "fact"), "was running");
+        first.updateAction(interrupted.id(), a -> new com.localassistant.os.model.AssistantAction(
+                a.id(), a.kind(), "approved", a.arguments(), a.reason(), null, null, a.createdAt(), a.updatedAt()));
+        var done = first.addAction("remember", Map.of("content", "d", "category", "fact"), "finished");
+        first.updateAction(done.id(), a -> new com.localassistant.os.model.AssistantAction(
+                a.id(), a.kind(), "completed", a.arguments(), a.reason(), "ok", null, a.createdAt(), a.updatedAt()));
+
+        var restarted = store().actions();
+
+        assertThat(restarted).extracting(a -> a.id() + ":" + a.status())
+                .containsExactly(pending.id() + ":pending", interrupted.id() + ":failed", done.id() + ":completed");
+        assertThat(restarted.get(1).error()).isEqualTo(StateStore.kInterruptedMessage);
+        assertThat(restarted.get(1).result()).isNull();
+    }
+
+    @Test void savingLeavesNoTemporaryFile() throws Exception {
+        store().addMemory("saved", "fact");
+        assertThat(stateFile()).exists();
+        assertThat(directory.resolve("assistant-state.json.tmp")).doesNotExist();
+    }
+
+    // The UI is told about set-aside files from their names alone (issue #50).
+    @Test void setAsideFilesAreReportedNewestFirstAndOnlyByExactName() throws Exception {
+        var store = store();
+        assertThat(store.recoveredFiles()).isEmpty();
+        store.addMemory("nothing damaged", "fact");
+        assertThat(store.recoveredFiles()).isEmpty();
+
+        String[] names = {
+            "assistant-state.json.corrupt-20261101T010101001Z", "assistant-state.json.corrupt-20261127T204512345Z",
+            "assistant-state.json.corrupt-20260101T000000000Z", "assistant-state.json.corrupt-20261015T120000000Z",
+            "assistant-state.json.corrupt-20260601T000000000Z", "assistant-state.json.corrupt-20261201T000000000Z"};
+        for (String name : names) java.nio.file.Files.writeString(directory.resolve(name), "{}");
+        // Look-alikes and leftovers are not reported.
+        for (String other : new String[]{"assistant-state.json.tmp", "assistant-state.json.corrupt-yesterday",
+                "assistant-state.json.corrupt-20261127T204512345Z.bak", "other.json.corrupt-20261127T204512345Z"}) {
+            java.nio.file.Files.writeString(directory.resolve(other), "{}");
+        }
+
+        assertThat(store.recoveredFiles()).containsExactly(
+                "assistant-state.json.corrupt-20261201T000000000Z", "assistant-state.json.corrupt-20261127T204512345Z",
+                "assistant-state.json.corrupt-20261101T010101001Z", "assistant-state.json.corrupt-20261015T120000000Z",
+                "assistant-state.json.corrupt-20260601T000000000Z");
+    }
+
+    @Test void aDamagedFileShowsUpAsARecoveryAndAProfileWithoutAFolderReportsNone() throws Exception {
+        java.nio.file.Files.writeString(stateFile(), "{\"version\":1,\"conversations\":[");
+        var store = store();
+        store.memories();
+
+        assertThat(store.recoveredFiles()).singleElement().asString().startsWith("assistant-state.json.corrupt-");
+        try {
+            ProfileContext.set(SECOND);
+            assertThat(store.recoveredFiles()).isEmpty();
+            assertThat(directory.resolve("profiles")).doesNotExist();
+        } finally { ProfileContext.clear(); }
+    }
 }

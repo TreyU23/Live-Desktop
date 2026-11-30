@@ -1,12 +1,15 @@
 package com.localassistant.os.service;
 
 import com.localassistant.os.config.AssistantProperties;
+import com.localassistant.os.model.AssistantAction;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.LinkOption;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
@@ -20,6 +23,11 @@ import org.springframework.stereotype.Service;
 public class WorkspaceService {
     private static final Set<String> IGNORED_DIRECTORIES =
             Set.of(".git", ".tools", "node_modules", "dist", "target");
+    private static final Set<String> PROTECTED_READ_NAMES = Set.of(
+            ".npmrc", ".pypirc", ".netrc", "credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+            "known_hosts", "authorized_keys");
+    private static final Set<String> PROTECTED_READ_EXTENSIONS = Set.of(
+            "pem", "key", "pfx", "p12", "p7b", "p7c", "p7s", "der", "crt", "cer", "jks", "keystore");
     /** Live Desktop's own top-level folders. The assistant may read some of them, but never write to them. */
     private static final Set<String> PROTECTED_WRITE_DIRECTORIES = Set.of(
             "data", "native", "backend", "frontend", "scripts",
@@ -54,10 +62,54 @@ public class WorkspaceService {
             "azure-pipelines", "buildspec");
     private final Path root;
     private final Path dataRoot;
+    private final Path installRoot;
 
     public WorkspaceService(AssistantProperties properties) {
-        this.root = Path.of(properties.getWorkspaceRoot()).toAbsolutePath().normalize();
+        this.root = configuredRoot(properties.getWorkspaceRoot());
         this.dataRoot = Path.of(properties.getDataDir()).toAbsolutePath().normalize();
+        this.installRoot = properties.installRoot();
+    }
+
+    static Path configuredRoot(String configured) {
+        try {
+            Path path = Path.of(configured);
+            return path.isAbsolute() ? path.normalize() : null;
+        } catch (InvalidPathException error) {
+            return null;
+        }
+    }
+
+    private Path checkedRealRoot() throws IOException {
+        if (root == null) throw new IllegalStateException("The assistant workspace requires an absolute directory path.");
+        Path realRoot;
+        try {
+            realRoot = root.toRealPath();
+            if (!Files.isDirectory(realRoot)) throw new IOException();
+            rejectOverlap(realRoot, canonicalWithMissingSuffix(installRoot));
+            rejectOverlap(realRoot, canonicalWithMissingSuffix(dataRoot));
+        } catch (IOException error) {
+            throw new IOException("The assistant workspace is unavailable or overlaps the installation or profile data.", error);
+        }
+        return realRoot;
+    }
+
+    private static void rejectOverlap(Path workspace, Path protectedRoot) throws IOException {
+        if (workspace.startsWith(protectedRoot) || protectedRoot.startsWith(workspace)) {
+            throw new IOException();
+        }
+    }
+
+    private static Path canonicalWithMissingSuffix(Path path) throws IOException {
+        try {
+            return path.toRealPath();
+        } catch (NoSuchFileException error) {
+            if (path.getParent() == null || !Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) throw error;
+            return canonicalWithMissingSuffix(path.getParent()).resolve(path.getFileName());
+        }
+    }
+
+    String approvalWorkspaceId() throws IOException {
+        return AssistantAction.sha256(checkedRealRoot().toString());
     }
 
     public Path root() {
@@ -65,6 +117,7 @@ public class WorkspaceService {
     }
 
     public Path resolveSafePath(String candidate) throws IOException {
+        Path realRoot = checkedRealRoot();
         String requested = candidate == null || candidate.isBlank() ? "." : candidate;
         Path absolute = root.resolve(requested).normalize();
         if (!absolute.startsWith(root)) {
@@ -72,7 +125,6 @@ public class WorkspaceService {
         }
 
         Path cursor = root;
-        Path realRoot = root.toRealPath();
         for (Path segment : root.relativize(absolute)) {
             cursor = cursor.resolve(segment);
             if (Files.isSymbolicLink(cursor)) {
@@ -203,7 +255,29 @@ public class WorkspaceService {
         Path conventionalData = root.resolve("data");
         if (path.startsWith(dataRoot) || path.startsWith(conventionalData)
                 || real.startsWith(canonicalIfPresent(dataRoot)) || real.startsWith(canonicalIfPresent(conventionalData))) return true;
-        return environmentFile(path, root) || environmentFile(real, canonicalIfPresent(root));
+        return environmentFile(path, root) || environmentFile(real, canonicalIfPresent(root))
+                || protectedCredentialPath(path, root) || protectedCredentialPath(real, canonicalIfPresent(root));
+    }
+
+    private static boolean protectedCredentialPath(Path path, Path workspace) {
+        if (!path.startsWith(workspace)) return true;
+        Path relative = workspace.relativize(path);
+        int index = 0;
+        for (Path component : relative) {
+            String name = component.toString().toLowerCase(Locale.ROOT);
+            if (name.startsWith(".")) {
+                return name.equals(".env.example") && index == 0 && relative.getNameCount() == 1
+                        ? false
+                        : true;
+            }
+            if (IGNORED_DIRECTORIES.contains(name) || PROTECTED_READ_NAMES.contains(name)
+                    || name.startsWith("id_rsa") || name.startsWith("id_dsa")
+                    || name.startsWith("id_ecdsa") || name.startsWith("id_ed25519")) return true;
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0 && PROTECTED_READ_EXTENSIONS.contains(name.substring(dot + 1))) return true;
+            index++;
+        }
+        return false;
     }
 
     private static Path canonicalIfPresent(Path path) throws IOException {

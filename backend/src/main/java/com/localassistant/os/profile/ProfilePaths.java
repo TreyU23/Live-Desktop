@@ -12,12 +12,10 @@ public class ProfilePaths {
     public static final int MAX_PROFILES = 64;
 
     private final Path dataRoot;
-    private final Path workspaceRoot;
     private final Path installRoot;
 
     public ProfilePaths(AssistantProperties properties) {
         dataRoot = Path.of(properties.getDataDir()).toAbsolutePath().normalize();
-        workspaceRoot = Path.of(properties.getWorkspaceRoot()).toAbsolutePath().normalize();
         installRoot = properties.installRoot();
     }
 
@@ -64,7 +62,6 @@ public class ProfilePaths {
     }
 
     public boolean currentIsDefault() { return ProfileContext.DEFAULT_PROFILE.equals(ProfileContext.currentId()); }
-    public Path workspaceRoot() { return workspaceRoot; }
     /** Live Desktop's own folder; native binaries load from here, never from the workspace. */
     public Path installRoot() { return installRoot; }
 }

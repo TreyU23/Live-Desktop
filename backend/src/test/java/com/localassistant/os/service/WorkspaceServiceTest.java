@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.localassistant.os.config.AssistantProperties;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
@@ -35,28 +36,73 @@ class WorkspaceServiceTest {
     }
 
     @Test
-    void workspaceReadToolsExcludeEnvironmentAndProfileDataButKeepTemplatesAndSource() throws Exception {
+    void workspaceReadToolsExcludeEnvironmentAndConventionalDataButKeepTemplatesAndSource() throws Exception {
         Files.writeString(root.resolve(".env"), "secret");
         Files.writeString(root.resolve(".env.local"), "secret");
         Files.writeString(root.resolve(".env.example"), "template");
         Files.createDirectory(root.resolve("data"));
         Files.writeString(root.resolve("data/secret.json"), "private profile");
-        Path configuredData = Files.createDirectory(root.resolve("custom-profile-data"));
-        Files.writeString(configuredData.resolve("assistant-state.json"), "private conversation");
         Files.writeString(root.resolve("source.java"), "source");
-        AssistantProperties properties = new AssistantProperties();
-        properties.setWorkspaceRoot(root.toString());
-        properties.setDataDir(configuredData.toString());
-        WorkspaceService workspace = new WorkspaceService(properties);
-        for (String path : new String[] { ".env", ".env.local", "data/secret.json", "custom-profile-data/assistant-state.json" }) {
+        WorkspaceService workspace = workspace();
+        for (String path : new String[] { ".env", ".env.local", "data/secret.json" }) {
             assertThatThrownBy(() -> workspace.readTextFile(path)).isInstanceOf(IllegalArgumentException.class);
         }
-        assertThatThrownBy(() -> workspace.listFiles("custom-profile-data", 100)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> workspace.listFiles("data", 100)).isInstanceOf(IllegalArgumentException.class);
         assertThat(workspace.listFiles(".", 100)).containsExactly(".env.example", "source.java");
         assertThat(workspace.readTextFile(".env.example").content()).isEqualTo("template");
         assertThat(workspace.readTextFile("source.java").content()).isEqualTo("source");
         assertThat(workspace.resolveSafePath("data/approved-write.txt")).isEqualTo(root.resolve("data/approved-write.txt"));
-        assertThat(Files.readString(configuredData.resolve("assistant-state.json"))).isEqualTo("private conversation");
+    }
+
+    @Test
+    void workspaceToolsRejectOverlappingOrUnavailableRoots() throws Exception {
+        Path install = Files.createDirectory(root.resolve("install"));
+        Path profiles = Files.createDirectory(root.resolve("profile-parent")).resolve("not-created-yet");
+        AssistantProperties properties = new AssistantProperties().overrideInstallRoot(install.toString());
+        properties.setDataDir(profiles.toString());
+
+        for (Path location : new Path[] {root, install, Files.createDirectory(install.resolve("sub")),
+                profiles.getParent(), root.resolve("missing")}) {
+            properties.setWorkspaceRoot(location.toString());
+            WorkspaceService workspace = new WorkspaceService(properties);
+            assertThatThrownBy(() -> workspace.listFiles(".", 10)).isInstanceOf(IOException.class);
+            assertThatThrownBy(() -> workspace.resolveWritablePath("notes/test.txt")).isInstanceOf(IOException.class);
+        }
+        Files.createDirectories(profiles);
+        properties.setWorkspaceRoot(profiles.toString());
+        assertThatThrownBy(() -> new WorkspaceService(properties).readTextFile("test.txt")).isInstanceOf(IOException.class);
+
+        properties.setWorkspaceRoot("");
+        assertThatThrownBy(() -> new WorkspaceService(properties).listFiles(".", 10))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void workspaceReadsAndListingsExcludeCredentialPathsAtEveryDepth() throws Exception {
+        Files.createDirectories(root.resolve(".git"));
+        Files.writeString(root.resolve(".git/config"), "https://token@example.invalid/repo");
+        Files.createDirectories(root.resolve("frontend"));
+        Files.writeString(root.resolve("frontend/.env.local"), "API_KEY=secret");
+        Files.createDirectories(root.resolve("nested/.aws"));
+        Files.writeString(root.resolve("nested/.aws/credentials"), "secret");
+        Files.createDirectories(root.resolve("nested/keys"));
+        Files.writeString(root.resolve("nested/keys/server.pem"), "private key");
+        Files.createDirectories(root.resolve("nested/ssh"));
+        Files.writeString(root.resolve("nested/ssh/id_ed25519_work"), "private key");
+        Files.createDirectories(root.resolve("notes"));
+        Files.writeString(root.resolve("notes/readme.md"), "ordinary note");
+        WorkspaceService workspace = workspace();
+
+        for (String path : new String[] {
+                ".git/config", "frontend/.env.local", "nested/.aws/credentials", "nested/keys/server.pem",
+                "nested/ssh/id_ed25519_work" }) {
+            assertThatThrownBy(() -> workspace.readTextFile(path))
+                    .as(path).isInstanceOf(IllegalArgumentException.class);
+        }
+        String notePath = Path.of("notes", "readme.md").toString();
+        assertThat(workspace.listFiles(".", 100)).containsExactly(notePath);
+        assertThat(workspace.listFiles("notes", 100)).containsExactly(notePath);
+        assertThat(workspace.readTextFile("notes/readme.md").content()).isEqualTo("ordinary note");
     }
 
     @Test

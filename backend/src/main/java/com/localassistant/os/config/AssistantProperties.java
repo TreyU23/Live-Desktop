@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "assistant")
 public class AssistantProperties {
     private String dataDir = "../data";
-    private String workspaceRoot = "..";
+    private String workspaceRoot = "";
     private String openaiApiKey = "";
     private String openaiModel = "gpt-6.2-sol";
     private String reasoningEffort = "medium";

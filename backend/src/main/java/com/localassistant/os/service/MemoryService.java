@@ -3,8 +3,10 @@ package com.localassistant.os.service;
 import com.localassistant.os.model.Memory;
 import com.localassistant.os.store.StateStore;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 
@@ -22,9 +24,13 @@ public class MemoryService {
     }
 
     public List<Memory> search(String query, int requestedLimit) {
+        // Blank and one-character terms never score (see score()), so they are dropped here:
+        // a null, empty or whitespace query then behaves the same way and lists the newest memories.
         List<String> terms = query == null
                 ? List.of()
-                : List.of(query.toLowerCase().trim().split("\\s+"));
+                : Arrays.stream(query.toLowerCase(Locale.ROOT).trim().split("\\s+"))
+                        .filter(term -> term.length() > 1)
+                        .toList();
         int limit = Math.max(1, Math.min(requestedLimit, 25));
         return list().stream()
                 .map(memory -> new ScoredMemory(memory, score(memory, terms)))
@@ -52,7 +58,7 @@ public class MemoryService {
     }
 
     private int score(Memory memory, List<String> terms) {
-        String searchable = (memory.category() + " " + memory.content()).toLowerCase();
+        String searchable = (memory.category() + " " + memory.content()).toLowerCase(Locale.ROOT);
         return (int) terms.stream().filter(term -> term.length() > 1 && searchable.contains(term)).count();
     }
 
