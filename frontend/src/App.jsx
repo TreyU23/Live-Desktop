@@ -182,7 +182,6 @@ function readProfiles() {
     const saved = JSON.parse(window.localStorage.getItem(PROFILES_KEY));
     if (Array.isArray(saved) && saved.length) return saved;
   } catch { /* Use the local default profile. */ }
-  storeItem(window.localStorage, PROFILES_KEY, JSON.stringify([DEFAULT_PROFILE]));
   return [DEFAULT_PROFILE];
 }
 
@@ -348,6 +347,7 @@ export function App() {
   const [profileId] = useState(tabProfileId);
   const [activeView, setActiveView] = useState("home");
   const sendPending = useRef(false);
+  const createProfilePending = useRef(false);
   const controlPending = useRef(false);
   const [profileDelete, setProfileDelete] = useState(null);
   const [profileDeleting, setProfileDeleting] = useState(false);
@@ -441,14 +441,67 @@ export function App() {
     savePreference(profileStorageKey(MUSIC_CONNECTION_KEY, profileId), JSON.stringify(musicIntegration));
   }, [musicIntegration, profileId, savePreference]);
 
-  // Save first and only then show the change, so a full localStorage can't leave unsaved state on screen (issue #29).
-  const updateProfiles = (nextProfiles) => {
-    if (!storeItem(window.localStorage, PROFILES_KEY, JSON.stringify(nextProfiles))) {
-      notify("Profile changes couldn't be saved because this browser's storage for Live Desktop is full.", "error");
+  // Listen only for list changes. Other tabs switching profiles must not change this tab's identity.
+  useEffect(() => {
+    const syncProfiles = () => {
+      const latest = readProfiles();
+      if (!latest.some((profile) => profile.id === profileId)) {
+        // The profile in this tab was removed elsewhere. Stop scoped reads before reopening.
+        scheduler.current?.stop();
+        window.location.reload();
+        return;
+      }
+      setProfiles(latest);
+    };
+    const onStorage = (event) => {
+      if (event.storageArea === window.localStorage && (event.key === PROFILES_KEY || event.key === null)) syncProfiles();
+    };
+    window.addEventListener("storage", onStorage);
+    syncProfiles();
+    return () => window.removeEventListener("storage", onStorage);
+  }, [profileId]);
+
+  // Read, apply and save under one same-origin lock so another tab cannot overwrite the result.
+  // Without Web Locks, still apply to the freshest list instead of using a render's stale snapshot.
+  const updateProfiles = async (applyChange) => {
+    const mutate = () => {
+      const latest = readProfiles();
+      const next = applyChange(latest);
+      if (!next) {
+        notify("This profile no longer exists.", "error");
+        return false;
+      }
+      if (!storeItem(window.localStorage, PROFILES_KEY, JSON.stringify(next))) {
+        notify("Profile changes couldn't be saved because this browser's storage for Live Desktop is full.", "error");
+        return false;
+      }
+      setProfiles(next);
+      return true;
+    };
+    try {
+      return navigator.locks ? await navigator.locks.request(PROFILES_KEY, mutate) : mutate();
+    } catch {
+      notify("Profile changes couldn't be saved in this browser.", "error");
       return false;
     }
-    setProfiles(nextProfiles);
-    return true;
+  };
+
+  const editProfile = (id, changes) => updateProfiles((latest) =>
+    latest.some((profile) => profile.id === id)
+      ? latest.map((profile) => profile.id === id ? { ...profile, ...changes } : profile)
+      : null);
+
+  const createProfile = async () => {
+    if (createProfilePending.current) return;
+    createProfilePending.current = true;
+    try {
+      const id = crypto.randomUUID().replaceAll("-", "_");
+      if (await updateProfiles((latest) => [...latest, {
+        ...DEFAULT_PROFILE, id, name: `Profile ${latest.length + 1}`,
+      }])) switchProfile(id);
+    } finally {
+      createProfilePending.current = false;
+    }
   };
 
   const switchProfile = (nextId) => {
@@ -462,14 +515,13 @@ export function App() {
   };
 
   const deleteProfile = async (id) => {
-    if (id === "default" || profiles.length === 1) return;
+    if (id === "default") return;
     try {
       await api("/api/profile/data", { method: "DELETE", profileId: id });
       for (const base of [MUSIC_CONNECTION_KEY, THEME_KEY, ACCENT_COLOR_KEY, TRANSPARENCY_KEY, STATE_RECOVERY_KEY]) removeStoredItem(window.localStorage, profileStorageKey(base, id));
-      const next = profiles.filter((profile) => profile.id !== id);
       // The profile's data is already gone. If the list can't be saved it would keep showing a profile
       // with no data, so stop and say so; deleting it again is safe (the backend ignores missing data).
-      if (!updateProfiles(next)) {
+      if (!await updateProfiles((latest) => latest.filter((profile) => profile.id !== id))) {
         notify("The profile's data was deleted, but the profile list could not be updated. Free browser storage and delete it again.", "error");
         return;
       }
@@ -1049,7 +1101,7 @@ export function App() {
         {activeView === "settings" ? <SettingsView activeProfile={activeProfile} onManageProfiles={() => setProfileMenuOpen(true)} onOpenApprovals={() => setActiveView("approvals")} onRestart={() => runLifecycle("restart")} onShutdown={() => setShutdownOpen(true)} lifecycleBusy={lifecycleState !== "idle"} phone={phone} onOpenPhone={openPhone} headerActions={headerActions} appearance={appearance} onAppearanceChange={setAppearance} accentId={accent.id} onAccentChange={setAccentId} calendar={calendar} onConnectCalendar={connectICloudCalendar} onDisconnectCalendar={disconnectICloudCalendar} musicProviderId={musicProviderId} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicProviderChange={switchMusicProvider} onSaveMusic={saveMusicConnection} onDisconnectMusic={disconnectMusic} onRefreshMusic={() => refreshMusicPlayer(true)} onOpenMusic={() => setActiveView("music")} assistantSettings={assistantSettings} onAssistantProviderChange={switchAssistantProvider} onSaveApiKey={saveApiKey} onDeleteApiKey={deleteApiKey} /> : null}
       </VStack>
     </AppShell>
-    <ProfileDialog isOpen={profileMenuOpen} onOpenChange={setProfileMenuOpen} profiles={profiles} activeProfile={activeProfile} onProfilesChange={updateProfiles} onSwitch={switchProfile}
+    <ProfileDialog isOpen={profileMenuOpen} onOpenChange={setProfileMenuOpen} profiles={profiles} activeProfile={activeProfile} onEdit={editProfile} onCreate={createProfile} onSwitch={switchProfile}
       onError={(message) => notify(message, "error")}
       onDelete={(id) => { setProfileMenuOpen(false); setProfileDelete(profiles.find(profile => profile.id === id)); }} />
     <AlertDialog isOpen={shutdownOpen} onOpenChange={setShutdownOpen} title="Stop Live Desktop?" actionLabel="Stop services"

@@ -32,7 +32,7 @@ Production serves `dist/client/` through the native host without Node. The build
 | Apps/actions/memories/conversations/settings | 60 seconds |
 | Calendar | 4 minutes |
 
-Hidden documents pause routine reads; visibility restoration triggers deduplicated refreshes. Profile switching stops old reads and reloads; request headers/browser preferences retain profile identity. Failed assistant/memory submissions preserve drafts. Successful saves clear drafts even if list refresh fails.
+Hidden documents pause routine reads; visibility restoration triggers deduplicated refreshes. Profile switching stops old reads and reloads; request headers/browser preferences retain profile identity. Profile creates, edits and deletes apply to the latest shared browser list; Web Locks serialize those writes in supported browsers. Storage events refresh other tabs without switching their current profile unless it was removed. Failed assistant/memory submissions preserve drafts. Successful saves clear drafts even if list refresh fails.
 
 The selected music embed (`components/media/MusicFrame.jsx`) mounts on first Music visit and persists across navigation: on other views it is parked (clipped, `inert`, hidden from assistive tech), never unmounted; provider switches replace it. It carries a `sandbox` attribute (scripts, same-origin, popups, presentation, storage access). Metadata comes from Windows sessions. Phone artwork reflects available platform metadata. Unsupported controls open Windows Settings and say so; direct radio switches request a change that runs only after approval and show confirmed state. Voice input/calendar editing are not implemented.
 
