@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <appmodel.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
 #include <powrprof.h>
 #include <shellapi.h>
 #include <dxgi.h>
@@ -213,9 +215,46 @@ JsonObject artwork_request(JsonObject const& arguments) {
     JsonObject result; result.Insert(L"available", flag(false)); return result;
 }
 
+// Mute is the default Windows output endpoint's state, not a media-session property.
+JsonObject audio_mute(bool toggle) {
+    JsonObject result;
+    result.Insert(L"muted", JsonValue::CreateNullValue());
+    bool succeeded = false;
+    com_ptr<IMMDeviceEnumerator> enumerator;
+    com_ptr<IMMDevice> device;
+    com_ptr<IAudioEndpointVolume> volume;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+            __uuidof(IMMDeviceEnumerator), enumerator.put_void()))
+        && SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.put()))
+        && SUCCEEDED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_INPROC_SERVER,
+            nullptr, volume.put_void()))) {
+        BOOL muted = FALSE;
+        if (SUCCEEDED(volume->GetMute(&muted))) {
+            if (!toggle) {
+                result.Insert(L"muted", flag(muted != FALSE));
+            } else {
+                BOOL desired = muted ? FALSE : TRUE;
+                bool accepted = SUCCEEDED(volume->SetMute(desired, nullptr));
+                // Re-read even if the write failed: never substitute an assumed toggle.
+                if (SUCCEEDED(volume->GetMute(&muted))) {
+                    result.Insert(L"muted", flag(muted != FALSE));
+                    succeeded = accepted && (muted != FALSE) == (desired != FALSE);
+                }
+            }
+        }
+    }
+    if (toggle) {
+        result.Insert(L"actionSucceeded", flag(succeeded));
+        result.Insert(L"detail", text(succeeded ? L"Updated Windows system audio mute."
+            : L"Windows could not change or confirm system audio mute."));
+    }
+    return result;
+}
+
 JsonObject media_request(hstring const& operation, JsonObject const& arguments) {
     std::wstring provider(arguments.GetNamedString(L"provider"));
     if (provider != L"apple" && provider != L"spotify" && provider != L"music") throw hresult_invalid_argument(L"Unknown music provider.");
+    if (operation == L"media.mute") return audio_mute(true);
     std::wstring provider_name = provider == L"apple" ? L"Apple Music" : provider == L"spotify" ? L"Spotify" : L"Music";
     if (!media_manager) media_manager = await_native(GlobalSystemMediaTransportControlsSessionManager::RequestAsync());
     auto sessions = media_manager.GetSessions();
@@ -249,6 +288,7 @@ JsonObject media_request(hstring const& operation, JsonObject const& arguments) 
     result.Insert(L"elapsed", number(0));
     result.Insert(L"duration", number(0));
     result.Insert(L"shuffled", flag(false));
+    result.Insert(L"muted", audio_mute(false).GetNamedValue(L"muted"));
     result.Insert(L"detail", text(L"Start playback once, then Live Desktop can control it through Windows."));
     if (!session) {
         if (observed_session) observed_session.MediaPropertiesChanged(properties_token);
@@ -269,12 +309,6 @@ JsonObject media_request(hstring const& operation, JsonObject const& arguments) 
     else if (operation == L"media.shuffle") {
         auto shuffle = session.GetPlaybackInfo().IsShuffleActive();
         succeeded = await_native(session.TryChangeShuffleActiveAsync(!(shuffle && shuffle.Value())));
-    } else if (operation == L"media.mute") {
-        INPUT keys[2]{};
-        keys[0].type = keys[1].type = INPUT_KEYBOARD;
-        keys[0].ki.wVk = keys[1].ki.wVk = VK_VOLUME_MUTE;
-        keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
-        succeeded = SendInput(2, keys, sizeof(INPUT)) == 2;
     }
     if (operation != L"media.snapshot") std::this_thread::sleep_for(120ms);
     bool changed = properties_dirty.exchange(false) || !cached_properties || operation == L"media.next" || operation == L"media.previous";

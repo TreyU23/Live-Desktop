@@ -128,7 +128,7 @@ const EMPTY_MUSIC_PLAYER = {
   elapsed: 0,
   duration: 0,
   shuffled: false,
-  muted: false,
+  muted: null,
   detail: "Start playback once, then Live Desktop can control it through Windows.",
 };
 
@@ -613,7 +613,12 @@ export function App() {
       calendar: { path: () => `/api/integrations/icloud-calendar?date=${calendarDate.current}`, interval: 240000, apply: setCalendar, error: message => setCalendar(current => ({ ...current, status: "error", detail: message })) },
       settings: { path: "/api/profile/settings", apply: setAssistantSettings },
       conversation: { path: "/api/conversations", interval: 0, apply: setSelectedConversation },
-      media: { path: () => `/api/integrations/media-session?provider=${musicProviderRef.current}`, interval: 5000, apply: value => setMusicPlayer(current => ({ ...current, ...value })) },
+      media: {
+        path: () => `/api/integrations/media-session?provider=${musicProviderRef.current}`,
+        interval: 5000,
+        apply: value => setMusicPlayer(current => ({ ...current, ...value, muted: value.muted ?? null })),
+        error: () => setMusicPlayer(current => ({ ...current, muted: null })),
+      },
     };
     for (const [key, definition] of Object.entries(definitions)) resources.register(key, definition);
     const onVisibility = () => resources.visibilityChanged();
@@ -957,7 +962,7 @@ export function App() {
 
   const controlMusic = async (action) => {
     try {
-      if (!musicPlayer.available) {
+      if (action !== "mute" && !musicPlayer.available) {
         setActiveView("music");
         notify(`Start a track in the ${musicProvider.shortName} player once, then these controls will follow it through Windows.`, "neutral");
         return;
@@ -967,9 +972,14 @@ export function App() {
       if (musicProviderRef.current !== musicProviderId) return;
       await scheduler.current?.invalidate("media");
       if (musicProviderRef.current !== musicProviderId) return;
-      setMusicPlayer((current) => ({ ...current, ...updated, muted: action === "mute" ? !current.muted : current.muted }));
-      if (updated.actionSucceeded === false) notify("That media session did not accept the command.", "error");
+      setMusicPlayer((current) => ({ ...current, ...updated, muted: action === "mute" ? updated.muted ?? null : current.muted }));
+      if (updated.actionSucceeded === false) {
+        notify(action === "mute" ? "Windows could not change or confirm system audio mute." : "That media session did not accept the command.", "error");
+      }
     } catch (error) {
+      if (action === "mute" && musicProviderRef.current === musicProviderId) {
+        setMusicPlayer(current => ({ ...current, muted: null }));
+      }
       notify(error.message || "Windows could not complete that media action.", "error");
     }
   };

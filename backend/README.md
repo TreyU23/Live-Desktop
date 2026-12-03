@@ -28,7 +28,7 @@ For development, `scripts/run-backend.ps1` checks the built bridge/DLL, sets `LI
 | GET `/api/runtime`; POST `/api/runtime/{action}` | Owned lifecycle |
 | GET `/api/integrations/phone-link`; POST `/open` on that route | Metadata/external launch |
 | GET/DELETE `/api/integrations/icloud-calendar`; POST `/connect`, `/open`, `/open-web` on that route | Agenda/disconnect/connect/external Calendar or iCloud web |
-| GET `/api/integrations/media-session`, `/artwork/{version}` on that route; POST `/{action}`, `/open-external` | Metadata/artwork/control/external music launch |
+| GET `/api/integrations/media-session`, `/artwork/{version}` on that route; POST `/{action}`, `/open-external` | Metadata/artwork/playback/external launch; snapshots include default Windows output mute (null if unknown), and mute commands return endpoint status without replacing track data |
 
 DELETE `/api/conversations/{id}` removes the conversation and its messages: the state file is rewritten without it (atomic replace) before the in-memory copy is updated, and it returns `204`. An unknown id gets `404`; a conversation still waiting on its reply gets `409` `conversation_busy` and nothing is deleted. It does not touch memories or approvals, which have no link to a conversation and are managed in their own views. Model requests use no server-side storage (`store=false` for OpenAI), and the diagnostics log records routes, never ids or content. The previous state file's disk blocks are not overwritten, so this is deletion, not secure erasure.
 

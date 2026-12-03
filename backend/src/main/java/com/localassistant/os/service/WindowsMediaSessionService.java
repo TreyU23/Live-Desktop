@@ -58,6 +58,14 @@ public class WindowsMediaSessionService {
 
     private Map<String, Object> invoke(String action, String provider) {
         Map<String, Object> result = bridge.request("media." + action, Map.of("provider", provider));
+        if (action.equals("mute")) {
+            // Mute is endpoint-wide; never replace the active provider's track metadata.
+            Map<String, Object> audio = new LinkedHashMap<>();
+            Object muted = result.get("muted");
+            audio.put("muted", muted instanceof Boolean ? muted : null);
+            audio.put("actionSucceeded", muted instanceof Boolean && Boolean.TRUE.equals(result.get("actionSucceeded")));
+            return audio;
+        }
         return result.containsKey("title") ? result : unavailable(provider, String.valueOf(result.getOrDefault("detail", "Windows media controls are unavailable.")));
     }
 
@@ -74,6 +82,7 @@ public class WindowsMediaSessionService {
         result.put("elapsed", 0);
         result.put("duration", 0);
         result.put("shuffled", false);
+        result.put("muted", null);
         result.put("detail", detail);
         return result;
     }

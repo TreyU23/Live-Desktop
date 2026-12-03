@@ -40,6 +40,7 @@ Then, from the root:
 npm --prefix frontend run test:browser
 node frontend/tests/browser-mutation-races.mjs
 node frontend/tests/browser-manual-refresh.mjs
+node frontend/tests/browser-media-mute.mjs
 node frontend/tests/browser-conversation-refresh.mjs
 node frontend/tests/browser-profile-delete.mjs
 node frontend/tests/browser-profile-sync.mjs
@@ -55,6 +56,7 @@ Playwright uses Microsoft Edge; `BROWSER_TEST_BASE_URL` selects another test ser
 | Suite | Coverage |
 | --- | --- |
 | `browser-performance.mjs` | Ten-second Calendar delay, independent commits, request budgets, hidden polling, pending feedback, profile headers, deferred/persistent music iframe and an Overview scroll frame budget (median < 16.7 ms, p95 < 25 ms at 1440×900, real timers on a fresh page) |
+| `browser-media-mute.mjs` | System mute follows Windows polls and command responses; rejected commands do not flip the indicator; no media session is required; unknown state disables the button |
 | `browser-mutation-races.mjs` | Reads during writes cannot overwrite confirmed results; failed memory saves preserve drafts; successful saves clear drafts despite refresh failure |
 | `browser-manual-refresh.mjs` | Phone Link and iCloud Calendar each send a cache-bypassing read after an overlapping routine poll |
 | `browser-conversation-refresh.mjs` | "Refresh conversation" after a failed thread load reloads that thread (never the thread list); sending is blocked until the selected thread loads, then uses its ID; a thread deleted elsewhere (404) closes with a notice and offers no refresh or delete |
@@ -102,4 +104,4 @@ Production uses normal Java with extracted deployment/CDS. The `startup-aot` Mav
 
 ## Manual acceptance
 
-An axe-core scan of all seven views in light and dark at 1440 and 390 px reported no violations on 2026-11-15 after the Astryx redesign (run against the build in Chrome with CSP bypassed only for injecting axe); it is not part of the committed suites, so rerun it after visual changes. The redesign has not yet been checked in Edge on the target PC. Automated checks do not establish authenticated OpenAI/Anthropic behavior or key rotation, iCloud reconnect/recurrence, real Apple Music/Spotify audio/provider transitions, Phone Link/device availability, physical radio changes, sleep/resume, independent Windows-user isolation, screen-reader behavior or actual UI zoom. Validate those with suitable accounts/devices before claiming success. A security scan applies to its exact patch snapshot; historical scans do not approve later changes. Shipping/publishing remains a separate decision.
+An axe-core scan of all seven views in light and dark at 1440 and 390 px reported no violations on 2026-11-15 after the Astryx redesign (run against the build in Chrome with CSP bypassed only for injecting axe); it is not part of the committed suites, so rerun it after visual changes. The redesign has not yet been checked in Edge on the target PC. Automated checks do not establish authenticated OpenAI/Anthropic behavior or key rotation, iCloud reconnect/recurrence, real Apple Music/Spotify audio/provider transitions, Phone Link/device availability, physical radio changes, sleep/resume, independent Windows-user isolation, screen-reader behavior or actual UI zoom. Validate those with suitable accounts/devices before claiming success. On Windows, toggle audio mute in the taskbar and verify the player indicator updates on its next poll; toggle it in the dashboard and verify the taskbar agrees even with playback closed. A security scan applies to its exact patch snapshot; historical scans do not approve later changes. Shipping/publishing remains a separate decision.
