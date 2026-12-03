@@ -93,6 +93,20 @@ public class AssistantController {
         return settingsWithRecovery();
     }
 
+    @DeleteMapping("/api/profile/state-recovery/{name}")
+    public ResponseEntity<?> deleteRecoveredState(@PathVariable String name) {
+        try {
+            return store.deleteRecoveredFile(name)
+                    ? ResponseEntity.noContent().build()
+                    : ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Kept state file not found."));
+        } catch (IllegalArgumentException invalidName) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid kept state file name."));
+        } catch (IOException error) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "The kept state file could not be deleted."));
+        }
+    }
+
     @PostMapping("/api/profile/assistant-provider")
     public ResponseEntity<?> saveAssistantProvider(@RequestBody AssistantProviderRequest request) {
         try {

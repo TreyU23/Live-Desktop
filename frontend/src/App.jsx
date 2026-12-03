@@ -408,6 +408,8 @@ export function App() {
   const musicConnection = musicIntegration.connections[musicProviderId];
   const [musicPlayer, setMusicPlayer] = useState(() => emptyMusicPlayerFor(musicProviderId));
   const [assistantSettings, setAssistantSettings] = useState(kEmptyAssistantSettings);
+  const [recoveryDelete, setRecoveryDelete] = useState(null);
+  const [recoveryDeleting, setRecoveryDeleting] = useState(false);
   const [dismissedRecovery, setDismissedRecovery] = useState(() => {
     try { return window.localStorage.getItem(profileStorageKey(STATE_RECOVERY_KEY, profileId)) || ""; } catch { return ""; }
   });
@@ -1078,6 +1080,34 @@ export function App() {
     setDismissedRecovery(recoveredFile);
     savePreference(profileStorageKey(STATE_RECOVERY_KEY, profileId), recoveredFile);
   };
+  const deleteRecovery = async () => {
+    if (!recoveryDelete || recoveryDeleting) return;
+    const name = recoveryDelete;
+    setRecoveryDeleting(true);
+    try {
+      await scheduler.current?.invalidate("settings");
+      try {
+        await api(`/api/profile/state-recovery/${encodeURIComponent(name)}`, { method: "DELETE" });
+        notify("Kept state file deleted.", "success");
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        notify("That kept state file is already missing.", "neutral");
+      }
+      await scheduler.current?.invalidate("settings");
+      // Update immediately, then poll for older files outside the previous five reported names.
+      setAssistantSettings(current => ({
+        ...current, stateRecovery: { files: (current.stateRecovery?.files || []).filter(file => file !== name) },
+      }));
+      setRecoveryDelete(null);
+      scheduler.current?.refresh("settings").catch(() => {});
+    } catch (error) {
+      notify(error.message, "error");
+      setRecoveryDelete(null);
+      scheduler.current?.refresh("settings").catch(() => {});
+    } finally {
+      setRecoveryDeleting(false);
+    }
+  };
   const hostName = system.host?.name && system.host.name !== FALLBACK_SYSTEM.host.name ? system.host.name : "This PC";
   return (
     <Theme theme={themes[accent.theme] || themes[defaultThemeSlug]} mode={appearance}>
@@ -1089,6 +1119,7 @@ export function App() {
       {recoveredFile && recoveredFile !== dismissedRecovery ? <Banner key={recoveredFile} status="warning" isDismissable
         dismissLabel="Dismiss data recovery notice" onDismiss={dismissRecovery}
         title="Some saved data could not be read"
+        endContent={<Button size="sm" label="Delete kept file…" variant="destructive" onClick={() => setRecoveryDelete(recoveredFile)} />}
         description={`This profile's saved conversations, memories and approvals could not be read, so Live Desktop started it empty. The unreadable file was kept as ${recoveredFile} in this profile's data folder.`} /> : null}
       {failedResources.length ? <Banner status="warning" title="Some resources could not refresh" description="Last available data is retained."
         endContent={<HStack gap={2} wrap="wrap">{failedResources.map(([key]) => <Button key={key} size="sm" label={`Refresh ${key}`} isDisabled={resourceStatus[key].loading} onClick={() => retry(key)} />)}</HStack>} /> : null}
@@ -1108,7 +1139,7 @@ export function App() {
         {activeView === "conversations" ? <ConversationsView conversations={conversations} selected={selectedConversation} target={conversationTarget} historyUnavailable={conversationUnavailable} historyFailed={Boolean(resourceStatus.conversation?.error)} onSelect={selectConversation} onSend={sendMessage} onDelete={deleteConversation} busy={assistantBusy} profileName={activeProfile.name} configured={health.configured} providerName={assistantProvider(health.provider).name} actions={actions} onApprove={(id) => updateAction(id, "approve")} onReject={(id) => updateAction(id, "reject")} headerActions={headerActions} /> : null}
         {activeView === "music" ? <MusicView musicProvider={musicProvider} musicProviderId={musicProviderId} onMusicProviderChange={switchMusicProvider} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicAction={controlMusic} onOpenMusicExternally={openMusicExternally} onOpenSettings={() => setActiveView("settings")} headerActions={headerActions} /> : null}
         {musicMounted && musicConnection.embedUrl ? <MusicFrame providerId={musicProviderId} provider={musicProvider} embedUrl={musicConnection.embedUrl} isActive={activeView === "music"} /> : null}
-        {activeView === "settings" ? <SettingsView activeProfile={activeProfile} onManageProfiles={() => setProfileMenuOpen(true)} onOpenApprovals={() => setActiveView("approvals")} onRestart={() => runLifecycle("restart")} onShutdown={() => setShutdownOpen(true)} lifecycleBusy={lifecycleState !== "idle"} phone={phone} onOpenPhone={openPhone} headerActions={headerActions} appearance={appearance} onAppearanceChange={setAppearance} accentId={accent.id} onAccentChange={setAccentId} calendar={calendar} onConnectCalendar={connectICloudCalendar} onDisconnectCalendar={disconnectICloudCalendar} musicProviderId={musicProviderId} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicProviderChange={switchMusicProvider} onSaveMusic={saveMusicConnection} onDisconnectMusic={disconnectMusic} onRefreshMusic={() => refreshMusicPlayer(true)} onOpenMusic={() => setActiveView("music")} assistantSettings={assistantSettings} onAssistantProviderChange={switchAssistantProvider} onSaveApiKey={saveApiKey} onDeleteApiKey={deleteApiKey} /> : null}
+        {activeView === "settings" ? <SettingsView activeProfile={activeProfile} onManageProfiles={() => setProfileMenuOpen(true)} onOpenApprovals={() => setActiveView("approvals")} onRestart={() => runLifecycle("restart")} onShutdown={() => setShutdownOpen(true)} lifecycleBusy={lifecycleState !== "idle"} phone={phone} onOpenPhone={openPhone} headerActions={headerActions} appearance={appearance} onAppearanceChange={setAppearance} accentId={accent.id} onAccentChange={setAccentId} calendar={calendar} onConnectCalendar={connectICloudCalendar} onDisconnectCalendar={disconnectICloudCalendar} musicProviderId={musicProviderId} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicProviderChange={switchMusicProvider} onSaveMusic={saveMusicConnection} onDisconnectMusic={disconnectMusic} onRefreshMusic={() => refreshMusicPlayer(true)} onOpenMusic={() => setActiveView("music")} assistantSettings={assistantSettings} onDeleteRecovery={setRecoveryDelete} onAssistantProviderChange={switchAssistantProvider} onSaveApiKey={saveApiKey} onDeleteApiKey={deleteApiKey} /> : null}
       </VStack>
     </AppShell>
     <ProfileDialog isOpen={profileMenuOpen} onOpenChange={setProfileMenuOpen} profiles={profiles} activeProfile={activeProfile} onEdit={editProfile} onCreate={createProfile} onSwitch={switchProfile}
@@ -1118,8 +1149,12 @@ export function App() {
       description="This stops Live Desktop's frontend and backend services. It does not shut down Windows. Run start.cmd from the application folder to start them again; this page cannot restart stopped services."
       onAction={() => { setShutdownOpen(false); runLifecycle("shutdown"); }} />
     <AlertDialog isOpen={Boolean(profileDelete)} onOpenChange={open => { if (!open && !profileDeleting) setProfileDelete(null); }} title={`Delete ${profileDelete?.name ?? "profile"}?`} actionLabel="Delete profile data" isActionLoading={profileDeleting}
-      description="This removes this profile's local conversations, memories, approvals, credentials and preferences. Other profiles are kept."
+      description="This removes this profile's local conversations, memories, approvals, kept state files, credentials and preferences. Other profiles are kept."
       onAction={async () => { setProfileDeleting(true); try { await deleteProfile(profileDelete.id); } finally { setProfileDeleting(false); setProfileDelete(null); } }} />
+    <AlertDialog isOpen={Boolean(recoveryDelete)} onOpenChange={open => { if (!open && !recoveryDeleting) setRecoveryDelete(null); }}
+      title="Delete this kept state file?" actionLabel="Delete kept file" isActionLoading={recoveryDeleting}
+      description={`This permanently deletes ${recoveryDelete ?? ""} for this profile, including any conversations, memories or approvals it still contains. It does not change current data. This cannot be undone.`}
+      onAction={deleteRecovery} />
     <ToastBridge toast={toast} />
     </ToastViewport>
     </Theme>

@@ -298,6 +298,28 @@ class StateStoreTest {
                 "assistant-state.json.corrupt-20260601T000000000Z");
     }
 
+    @Test void deletingAKeptFileLeavesCurrentDataAndOtherProfilesUntouched() throws Exception {
+        String name = "assistant-state.json.corrupt-20261127T204512345Z";
+        String older = "assistant-state.json.corrupt-20261015T120000000Z";
+        var store = store();
+        store.addMemory("keep the current state", "fact");
+        Path current = java.nio.file.Files.writeString(directory.resolve(name), "{}");
+        Path previous = java.nio.file.Files.writeString(directory.resolve(older), "{}");
+        Path second = java.nio.file.Files.createDirectories(directory.resolve("profiles").resolve(SECOND));
+        Path other = java.nio.file.Files.writeString(second.resolve(name), "{}");
+        assertThatThrownBy(() -> store.deleteRecoveredFile("assistant-state.json"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(store.deleteRecoveredFile(name)).isTrue();
+        assertThat(store.deleteRecoveredFile(name)).isFalse();
+        assertThat(store.recoveredFiles()).containsExactly(older);
+        assertThat(current).doesNotExist();
+        assertThat(previous).exists();
+        assertThat(other).exists();
+        assertThat(stateFile()).exists();
+        assertThat(store.memories()).singleElement().satisfies(memory ->
+                assertThat(memory.content()).isEqualTo("keep the current state"));
+    }
+
     @Test void aDamagedFileShowsUpAsARecoveryAndAProfileWithoutAFolderReportsNone() throws Exception {
         java.nio.file.Files.writeString(stateFile(), "{\"version\":1,\"conversations\":[");
         var store = store();
@@ -314,7 +336,7 @@ class StateStoreTest {
     }
 
     @Test void recoveryListingKeepsNewerFormatUntouchedAndAvailableSettings() throws Exception {
-        String future = "{\"version\":2}";
+        String future = "{\"version\":2,\"conversations\":{\"byId\":{}}}";
         java.nio.file.Files.writeString(stateFile(), future);
         var store = store();
         assertThat(store.recoveredFiles()).isEmpty();

@@ -114,7 +114,7 @@ export function ConversationsView({ conversations, selected, target, historyUnav
     start={isWide ? <LayoutPanel width={300} hasDivider padding={6} label="Conversation threads">{threads}</LayoutPanel> : undefined}>
     {chat}
     <AlertDialog isOpen={confirmDelete} onOpenChange={open => { if (!open && !deleting) setConfirmDelete(false); }} title="Delete this conversation?" actionLabel="Delete conversation" isActionLoading={deleting}
-      description="This permanently removes the conversation and all its messages from this PC. It can't be undone. Memories and approvals are kept; manage them in their own views."
+      description="This removes the conversation and its messages from current data. A kept state file may still contain a copy; manage those files in Settings. This can't be undone. Memories and approvals are kept."
       onAction={async () => { setDeleting(true); try { await onDelete?.(selected.id); } finally { setDeleting(false); setConfirmDelete(false); } }} />
     {pending.length ? <ApprovalSheet isOpen={sheetOpen} actions={pending} onApprove={onApprove} onReject={onReject} onClose={closeSheet} /> : null}
   </Page>;

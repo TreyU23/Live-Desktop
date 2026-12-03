@@ -2,6 +2,7 @@ package com.localassistant.os.store;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
 import com.localassistant.os.profile.ProfileContext;
 import com.localassistant.os.profile.ProfilePaths;
@@ -11,12 +12,14 @@ import com.localassistant.os.model.Conversation;
 import com.localassistant.os.model.ConversationMessage;
 import com.localassistant.os.model.Memory;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -112,18 +115,21 @@ public class StateStore {
 
         AppState parsed;
         try {
-            parsed = gson.fromJson(Files.readString(filePath, StandardCharsets.UTF_8), AppState.class);
-        } catch (CharacterCodingException | JsonParseException damaged) {
+            JsonElement document = gson.fromJson(Files.readString(filePath, StandardCharsets.UTF_8), JsonElement.class);
+            if (document == null || !document.isJsonObject()) return moveAsideAndStartEmpty(filePath, null);
+            JsonElement version = document.getAsJsonObject().get("version");
+            if (version == null || !version.isJsonPrimitive()) return moveAsideAndStartEmpty(filePath, null);
+            // Check the version before applying today's schema. A later version may change field types.
+            int versionComparison = version.getAsBigDecimal().compareTo(BigDecimal.ONE);
+            if (versionComparison > 0) throw new IllegalStateException("Unsupported assistant state file version.");
+            if (versionComparison < 0) return moveAsideAndStartEmpty(filePath, null);
+            parsed = gson.fromJson(document, AppState.class);
+        } catch (CharacterCodingException | JsonParseException | NumberFormatException damaged) {
             // Truncated or garbled (for example after a power loss): keep it for inspection and start empty.
             return moveAsideAndStartEmpty(filePath, damaged);
         } catch (IOException error) {
             // Not a damaged file but one that can't be read right now (locked, permissions): retry later.
             throw new IllegalStateException("Could not load assistant state.", error);
-        }
-        if (parsed == null || parsed.version() < 1) return moveAsideAndStartEmpty(filePath, null);
-        if (parsed.version() > 1) {
-            // Possibly written by a newer Live Desktop; never move it aside or overwrite it.
-            throw new IllegalStateException("Unsupported assistant state file version.");
         }
         // A hand-edited file may leave out a list; treat it as empty. Older files still hold the full
         // content of finished writes; shed it as the state loads.
@@ -140,7 +146,7 @@ public class StateStore {
     private static AssistantAction withActionArguments(AssistantAction action) {
         if (action.arguments() != null) return action;
         return new AssistantAction(action.id(), action.kind(), action.status(), Map.of(), action.reason(),
-                action.result(), action.error(), action.createdAt(), action.updatedAt());
+                action.result(), action.error(), action.createdAt(), action.updatedAt(), action.origin());
     }
 
     /**
@@ -165,6 +171,8 @@ public class StateStore {
         if (!profilePaths.currentExists()) return List.of();
         try {
             return locked(() -> {
+                Path directory = profilePaths.currentRecoveryDirectory();
+                if (directory == null) return List.of();
                 try {
                     // Settings may arrive before the first history read. Recover before listing.
                     state();
@@ -173,7 +181,7 @@ public class StateStore {
                     // State endpoints still report the original load error and the file stays untouched.
                     kLog.debug("Could not load state while checking recovery files.", unreadable);
                 }
-                return listRecoveredFiles();
+                return listRecoveredFiles(directory);
             });
         } catch (IOException error) {
             kLog.warn("Could not look for set-aside state files for profile {}.", ProfileContext.currentId(), error);
@@ -181,17 +189,29 @@ public class StateStore {
         }
     }
 
-    private List<String> listRecoveredFiles() throws IOException {
-        Path directory = profilePaths.currentDirectory();
-        if (!Files.isDirectory(directory)) return List.of();
+    private List<String> listRecoveredFiles(Path directory) throws IOException {
         try (var files = Files.list(directory)) {
-            return files.filter(Files::isRegularFile)
+            return files.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
                     .map(path -> path.getFileName().toString())
                     .filter(name -> kSetAsideName.matcher(name).matches())
                     .sorted(java.util.Comparator.reverseOrder())
                     .limit(MAX_REPORTED_RECOVERIES)
                     .toList();
         }
+    }
+
+    /** Deletes only a named, regular recovery file belonging to the current profile. */
+    public boolean deleteRecoveredFile(String name) throws IOException {
+        if (!kSetAsideName.matcher(name).matches()) {
+            throw new IllegalArgumentException("Invalid kept state file name.");
+        }
+        return locked(() -> {
+            Path directory = profilePaths.currentRecoveryDirectory();
+            if (directory == null) return false;
+            Path file = directory.resolve(name);
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return false;
+            return Files.deleteIfExists(file);
+        });
     }
 
     private static <T> ArrayList<T> nonNull(List<T> values) {
@@ -405,8 +425,7 @@ public class StateStore {
 
     /**
      * Permanently removes one conversation and its messages. The rewritten state file replaces the old one
-     * atomically before the cache is updated, so no copy of the conversation stays in the state file or in
-     * memory. Returns false when no conversation has that id.
+     * atomically before the cache is updated, so no copy stays in the live state file or cache. Set-aside files are kept separately. Returns false when no conversation has that id.
      */
     public boolean deleteConversation(String id) throws IOException {
         return locked(() -> {

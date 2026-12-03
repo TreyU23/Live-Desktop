@@ -61,7 +61,7 @@ The UI is built from [Astryx](https://github.com/meta/astryx) components on a lo
 | Approvals | `TabList` Pending (with count) / History, info `Banner`, `Table` with inline **Don’t Allow** / **Allow** and an expandable row showing operation, target, reusable scope, the full content and a “You asked” preview when available. |
 | Memories | Search `TextInput`, count, **Add memory** (form `Dialog`), `Table` with delete `IconButton` behind an `AlertDialog`. |
 | Music | Provider `SegmentedControl`, **Music settings**, external open, the player in a `Card`, then the persistent provider frame. |
-| Settings | Section list beside `SettingSection`/`SettingRow` groups: Profile, Appearance (Theme, Accent), Assistant, Connections, Live Desktop services. |
+| Settings | Section list beside `SettingSection`/`SettingRow` groups: Profile, Appearance (Theme, Accent), Assistant, Connections, Live Desktop services. When recovery files are present, the Profile group lists their names with a confirmed delete action. |
 
 ## Instruments and truthfulness
 
