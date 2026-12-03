@@ -120,16 +120,27 @@ public class StateStore {
             // Not a damaged file but one that can't be read right now (locked, permissions): retry later.
             throw new IllegalStateException("Could not load assistant state.", error);
         }
-        if (parsed == null) return moveAsideAndStartEmpty(filePath, null);
-        if (parsed.version() != 1) {
+        if (parsed == null || parsed.version() < 1) return moveAsideAndStartEmpty(filePath, null);
+        if (parsed.version() > 1) {
             // Possibly written by a newer Live Desktop; never move it aside or overwrite it.
             throw new IllegalStateException("Unsupported assistant state file version.");
         }
         // A hand-edited file may leave out a list; treat it as empty. Older files still hold the full
         // content of finished writes; shed it as the state loads.
-        return new AppState(1, nonNull(parsed.conversations()), nonNull(parsed.memories()),
-                nonNull(parsed.actions()).stream().map(StateStore::interruptedIfApproved).map(AssistantAction::compacted)
+        var conversations = nonNull(parsed.conversations()).stream().map(conversation ->
+                new Conversation(conversation.id(), conversation.title(), nonNull(conversation.messages()),
+                        conversation.createdAt(), conversation.updatedAt()))
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        return new AppState(1, conversations, nonNull(parsed.memories()),
+                nonNull(parsed.actions()).stream().map(StateStore::withActionArguments)
+                        .map(StateStore::interruptedIfApproved).map(AssistantAction::compacted)
                         .collect(java.util.stream.Collectors.toCollection(ArrayList::new)));
+    }
+
+    private static AssistantAction withActionArguments(AssistantAction action) {
+        if (action.arguments() != null) return action;
+        return new AssistantAction(action.id(), action.kind(), action.status(), Map.of(), action.reason(),
+                action.result(), action.error(), action.createdAt(), action.updatedAt());
     }
 
     /**

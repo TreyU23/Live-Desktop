@@ -247,6 +247,33 @@ class StateStoreTest {
         assertThat(directory.resolve("assistant-state.json.tmp")).doesNotExist();
     }
 
+    @Test void aMissingOrNonPositiveVersionIsSetAside() throws Exception {
+        for (String original : java.util.List.of("{}", "{\"version\":0}", "{\"version\":-1}")) {
+            java.nio.file.Files.writeString(stateFile(), original);
+            var store = store();
+            assertThat(store.memories()).isEmpty();
+            assertThat(stateFile()).doesNotExist();
+            assertThat(store.recoveredFiles()).singleElement().satisfies(name -> {
+                assertThat(java.nio.file.Files.readString(directory.resolve(name))).isEqualTo(original);
+                java.nio.file.Files.delete(directory.resolve(name));
+            });
+        }
+    }
+
+    @Test void missingNestedCollectionsLoadAsEmpty() throws Exception {
+        java.nio.file.Files.writeString(stateFile(), """
+                {"version":1,
+                 "conversations":[{"id":"x","title":"kept","messages":null,"createdAt":"t","updatedAt":"t"}],
+                 "actions":[{"id":"a","kind":"remember","status":"rejected","arguments":null}]}
+                """);
+        var store = store();
+        assertThat(store.conversation("x").orElseThrow().messages()).isEmpty();
+        assertThat(store.conversationSummaries().getFirst()).containsEntry("messageCount", 0);
+        assertThat(store.actions().getFirst().arguments()).isEmpty();
+        assertThat(store.recoveredFiles()).isEmpty();
+        assertThat(stateFile()).exists();
+    }
+
     // The UI is told about set-aside files from their names alone (issue #50).
     @Test void setAsideFilesAreReportedNewestFirstAndOnlyByExactName() throws Exception {
         var store = store();
