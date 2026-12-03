@@ -154,8 +154,8 @@ Source builds require:
 
 - Windows with the required native development tooling
 - Java 21
-- Node.js 20.19+ or 22.12+, as currently documented
-- pnpm
+- Node.js 22.13+ (required by pnpm 11.25.0)
+- pnpm 11.25.0 (pinned in `frontend/package.json`)
 - Visual Studio 2022 Build Tools with Desktop development with C++
 - CMake
 - A Windows SDK containing C++/WinRT

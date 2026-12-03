@@ -4,7 +4,7 @@ React 19/Vite 6 renders seven views with [Astryx](https://github.com/meta/astryx
 
 ## Development and build
 
-From the repository root, with Node 20.19+ or 22.12+ and pnpm:
+From the repository root, with Node 22.13+ and pnpm 11.25.0:
 
 ```powershell
 pnpm --dir frontend install --frozen-lockfile

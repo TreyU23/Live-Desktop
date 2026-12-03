@@ -1,2 +1,5 @@
 allowBuilds:
   esbuild: true
+  # Astryx ships built assets; these postinstalls only print setup guidance.
+  "@astryxdesign/cli": false
+  "@astryxdesign/core": false

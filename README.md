@@ -22,7 +22,7 @@ Stop before replacing runtime files. Back up `data/` before upgrades; DPAPI cred
 
 ## Build and develop
 
-Source builds require Java 21, Node.js **20.19+ or 22.12+**, pnpm, Visual Studio 2022 Build Tools with Desktop development with C++, CMake and a Windows SDK containing C++/WinRT. The Maven wrapper is included. In PowerShell at the repository root:
+Source builds require Java 21, Node.js **22.13+**, pnpm **11.25.0**, Visual Studio 2022 Build Tools with Desktop development with C++, CMake and a Windows SDK containing C++/WinRT. The Maven wrapper is included. In PowerShell at the repository root:
 
 ```powershell
 .\build.cmd
