@@ -34,6 +34,8 @@ import com.openai.models.responses.ResponseReasoningItem;
 import com.openai.models.responses.ResponseStatus;
 import com.openai.models.responses.ResponseCreateParams;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.Map;
@@ -138,6 +140,25 @@ class OpenAiAgentTest {
         assertThatThrownBy(() -> agentUsing(rejected).reply(CONVERSATION, "sk-test", System.nanoTime() + BUDGET))
                 .isInstanceOf(BadRequestException.class);
         verify(rejected.responses(), times(1)).create(any(ResponseCreateParams.class), any(RequestOptions.class));
+    }
+
+    @Test
+    void aSocketConnectTimeoutIsRetriedButAnOverallTimeoutIsNot() throws Exception {
+        SocketTimeoutException connectTimeout = new SocketTimeoutException("timed out");
+        connectTimeout.setStackTrace(new StackTraceElement[] {
+                new StackTraceElement(Socket.class.getName(), "connect", "Socket.java", -1)
+        });
+        OpenAIClient client = clientAnswering(new OpenAIIoException("Request failed", connectTimeout), emptyReply());
+
+        assertThat(agentUsing(client).reply(CONVERSATION, "sk-test", System.nanoTime() + BUDGET)).isNotBlank();
+        verify(client.responses(), times(2)).create(any(ResponseCreateParams.class), any(RequestOptions.class));
+
+        InterruptedIOException overallTimeout = new InterruptedIOException("timeout");
+        overallTimeout.initCause(connectTimeout);
+        OpenAIClient timedOut = clientAnswering(new OpenAIIoException("Request failed", overallTimeout), emptyReply());
+        assertThatThrownBy(() -> agentUsing(timedOut).reply(CONVERSATION, "sk-test", System.nanoTime() + BUDGET))
+                .isInstanceOf(OpenAIIoException.class);
+        verify(timedOut.responses()).create(any(ResponseCreateParams.class), any(RequestOptions.class));
     }
 
     @Test

@@ -21,6 +21,9 @@ import com.openai.models.responses.ResponseInputItem;
 import com.openai.models.responses.ResponseOutputItem;
 import com.openai.models.responses.ResponseStatus;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,8 +55,8 @@ public class OpenAiAgent {
 
     /**
      * One model call. Each attempt may use all the time left, and only a failure that happened quickly
-     * (connection error, retryable status) is retried; a client-side timeout is not, because the
-     * abandoned call may still be generated and billed (issue #49).
+     * (connection error, retryable status) is retried. A timeout without proof that it occurred
+     * during TCP connect is not retried, since the abandoned call may still be billed (issues #49 and #67).
      */
     private Response create(OpenAIClient client, ResponseCreateParams params, long deadline) {
         for (int attempt = 1; ; attempt++) {
@@ -79,9 +82,19 @@ public class OpenAiAgent {
             return AssistantAgent.RETRYABLE_STATUS.contains(service.statusCode());
         }
         if (!(error instanceof OpenAIIoException)) return false;
-        // A timeout surfaces as an I/O error; it is not retried (see create).
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof java.io.InterruptedIOException) return false;
+        for (Throwable cause = error.getCause(); cause != null; cause = cause.getCause()) {
+            // OkHttp and the SDK expose both connect and read timeouts as SocketTimeoutException.
+            // Retry only when the original timeout occurred inside Socket.connect; an ambiguous
+            // interruption, read, write, TLS handshake or whole-call timeout must not be retried.
+            if (cause instanceof SocketTimeoutException) {
+                for (StackTraceElement frame : cause.getStackTrace()) {
+                    if (frame.getClassName().equals(Socket.class.getName()) && frame.getMethodName().equals("connect")) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (cause instanceof InterruptedIOException) return false;
         }
         return true;
     }
