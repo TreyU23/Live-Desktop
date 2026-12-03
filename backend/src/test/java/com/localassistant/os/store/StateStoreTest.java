@@ -301,13 +301,25 @@ class StateStoreTest {
     @Test void aDamagedFileShowsUpAsARecoveryAndAProfileWithoutAFolderReportsNone() throws Exception {
         java.nio.file.Files.writeString(stateFile(), "{\"version\":1,\"conversations\":[");
         var store = store();
-        store.memories();
 
+        // Settings can be the first profile request, before conversations or any other state read.
         assertThat(store.recoveredFiles()).singleElement().asString().startsWith("assistant-state.json.corrupt-");
+        assertThat(stateFile()).doesNotExist();
+        assertThat(store.memories()).isEmpty();
         try {
             ProfileContext.set(SECOND);
             assertThat(store.recoveredFiles()).isEmpty();
             assertThat(directory.resolve("profiles")).doesNotExist();
         } finally { ProfileContext.clear(); }
     }
+
+    @Test void recoveryListingKeepsNewerFormatUntouchedAndAvailableSettings() throws Exception {
+        String future = "{\"version\":2}";
+        java.nio.file.Files.writeString(stateFile(), future);
+        var store = store();
+        assertThat(store.recoveredFiles()).isEmpty();
+        assertThat(java.nio.file.Files.readString(stateFile())).isEqualTo(future);
+        assertThatThrownBy(store::memories).hasMessage("Unsupported assistant state file version.");
+    }
+
 }

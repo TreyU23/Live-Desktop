@@ -163,8 +163,27 @@ public class StateStore {
      */
     public List<String> recoveredFiles() {
         if (!profilePaths.currentExists()) return List.of();
-        Path directory = profilePaths.file("assistant-state.json").getParent();
-        if (directory == null || !Files.isDirectory(directory)) return List.of();
+        try {
+            return locked(() -> {
+                try {
+                    // Settings may arrive before the first history read. Recover before listing.
+                    state();
+                } catch (IllegalStateException unreadable) {
+                    // Do not block unrelated settings if state cannot currently be read or is newer.
+                    // State endpoints still report the original load error and the file stays untouched.
+                    kLog.debug("Could not load state while checking recovery files.", unreadable);
+                }
+                return listRecoveredFiles();
+            });
+        } catch (IOException error) {
+            kLog.warn("Could not look for set-aside state files for profile {}.", ProfileContext.currentId(), error);
+            return List.of();
+        }
+    }
+
+    private List<String> listRecoveredFiles() throws IOException {
+        Path directory = profilePaths.currentDirectory();
+        if (!Files.isDirectory(directory)) return List.of();
         try (var files = Files.list(directory)) {
             return files.filter(Files::isRegularFile)
                     .map(path -> path.getFileName().toString())
@@ -172,9 +191,6 @@ public class StateStore {
                     .sorted(java.util.Comparator.reverseOrder())
                     .limit(MAX_REPORTED_RECOVERIES)
                     .toList();
-        } catch (IOException error) {
-            kLog.warn("Could not look for set-aside state files for profile {}.", ProfileContext.currentId(), error);
-            return List.of();
         }
     }
 

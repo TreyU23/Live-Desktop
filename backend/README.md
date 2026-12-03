@@ -17,7 +17,7 @@ For development, `scripts/run-backend.ps1` checks the built bridge/DLL, sets `LI
 
 | Method and route | Purpose |
 | --- | --- |
-| GET `/health`, `/api/profile/settings` | Health; active provider, models and non-secret key availability. Every settings response also carries `stateRecovery.files`: the names (never paths) of up to five `assistant-state.json.corrupt-<UTC time>` files set aside for that profile, newest first, so the UI can say data was preserved |
+| GET `/health`, `/api/profile/settings` | Health; active provider, models and non-secret key availability. Every settings response also carries `stateRecovery.files`: the names (never paths) of up to five `assistant-state.json.corrupt-<UTC time>` files set aside for that profile, newest first. The first settings read checks for damage even before history loads, so the UI can report the preserved file immediately |
 | POST `/api/profile/assistant-provider` | Choose `openai` or `anthropic` for this profile (`{"provider":...}`) |
 | POST/DELETE `/api/profile/openai-key`, `/api/profile/anthropic-key` | Save/remove a protected provider key |
 | DELETE `/api/profile/data` | Delete non-default profile records |
