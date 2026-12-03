@@ -39,6 +39,7 @@ Then, from the root:
 ```powershell
 npm --prefix frontend run test:browser
 node frontend/tests/browser-mutation-races.mjs
+node frontend/tests/browser-manual-refresh.mjs
 node frontend/tests/browser-conversation-refresh.mjs
 node frontend/tests/browser-profile-delete.mjs
 node frontend/tests/browser-profile-sync.mjs
@@ -55,6 +56,7 @@ Playwright uses Microsoft Edge; `BROWSER_TEST_BASE_URL` selects another test ser
 | --- | --- |
 | `browser-performance.mjs` | Ten-second Calendar delay, independent commits, request budgets, hidden polling, pending feedback, profile headers, deferred/persistent music iframe and an Overview scroll frame budget (median < 16.7 ms, p95 < 25 ms at 1440×900, real timers on a fresh page) |
 | `browser-mutation-races.mjs` | Reads during writes cannot overwrite confirmed results; failed memory saves preserve drafts; successful saves clear drafts despite refresh failure |
+| `browser-manual-refresh.mjs` | Phone Link and iCloud Calendar each send a cache-bypassing read after an overlapping routine poll |
 | `browser-conversation-refresh.mjs` | "Refresh conversation" after a failed thread load reloads that thread (never the thread list); sending is blocked until the selected thread loads, then uses its ID; a thread deleted elsewhere (404) closes with a notice and offers no refresh or delete |
 | `browser-profile-delete.mjs` | A profile delete whose profile list cannot be saved (storage full) keeps the page and the list and reports it; deleting again is safe, saves the list and switches to the original profile |
 | `browser-profile-sync.mjs` | A stale tab renames its profile without dropping a new profile; two tabs see updates without switching their active profile |

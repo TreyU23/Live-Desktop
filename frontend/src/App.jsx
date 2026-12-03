@@ -545,8 +545,8 @@ export function App() {
   const refreshPhone = useCallback(async (announce = false) => {
     setPhoneRefreshing(true);
     try {
-      await scheduler.current?.refresh("phone", announce ? `/api/integrations/phone-link?refresh=${Date.now()}` : undefined);
-      if (announce) notify("Phone Link information refreshed.", "success");
+      const latest = await scheduler.current?.refresh("phone", announce ? "/api/integrations/phone-link?refresh=1" : undefined, { fresh: announce });
+      if (announce && latest != null) notify("Phone Link information refreshed.", "success");
     } catch (error) {
       if (announce) notify(error.message, "error");
     } finally {
@@ -561,10 +561,10 @@ export function App() {
     calendarDate.current = date;
     setCalendarRefreshing(true);
     try {
-      await scheduler.current?.refresh("calendar", `/api/integrations/icloud-calendar?date=${date}${announce ? `&refresh=${Date.now()}` : ""}`);
-      if (announce) notify("iCloud Calendar refreshed.", "success");
+      const latest = await scheduler.current?.refresh("calendar", `/api/integrations/icloud-calendar?date=${date}${announce ? "&refresh=1" : ""}`, { fresh: announce });
+      if (announce && latest != null && selection === calendarSelection.current) notify("iCloud Calendar refreshed.", "success");
     } catch (error) {
-      if (announce) notify(error.message, "error");
+      if (announce && selection === calendarSelection.current) notify(error.message, "error");
     } finally {
       if (selection === calendarSelection.current) setCalendarRefreshing(false);
     }
