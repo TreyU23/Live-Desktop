@@ -26,7 +26,7 @@ function threadTime(value) {
     : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-export function ConversationsView({ conversations, selected, onSelect, onSend, onDelete, busy, profileName, configured, providerName = 'OpenAI', actions = [], onApprove, onReject, headerActions }) {
+export function ConversationsView({ conversations, selected, target, historyUnavailable, historyFailed, onSelect, onSend, onDelete, busy, profileName, configured, providerName = 'OpenAI', actions = [], onApprove, onReject, headerActions }) {
   const isWide = useMediaQuery('(min-width: 768px)');
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
@@ -52,7 +52,7 @@ export function ConversationsView({ conversations, selected, onSelect, onSend, o
 
   const submit = async text => {
     const draft = text ?? value;
-    if (busy || !draft.trim()) return;
+    if (busy || historyUnavailable || !draft.trim()) return;
     setError('');
     // ChatComposer clears itself on submit; a failed send puts the draft back unless something new was typed.
     if (await onSend(draft.trim(), selected?.id ?? null)) setValue(current => current === draft ? '' : current);
@@ -71,7 +71,7 @@ export function ConversationsView({ conversations, selected, onSelect, onSend, o
         label={conversation.title}
         description={`${conversation.messageCount} ${conversation.messageCount === 1 ? 'message' : 'messages'}`}
         endContent={<Text type="supporting">{threadTime(conversation.updatedAt)}</Text>}
-        isSelected={selected?.id === conversation.id}
+        isSelected={target?.id === conversation.id}
         isDisabled={busy}
         onClick={() => choose(conversation)} />)}
     </List> : <Text type="supporting">No saved conversations yet.</Text>}
@@ -84,8 +84,8 @@ export function ConversationsView({ conversations, selected, onSelect, onSend, o
   const chat = <VStack gap={4} ref={chatArea}>
     <HStack gap={3} vAlign="center" wrap="wrap">
       <StackItem size="fill">
-        {isWide ? <Heading level={2}>{selected?.title || 'New conversation'}</Heading>
-          : <Selector label="Conversation" value={selected?.id ?? kNew} isDisabled={busy}
+        {isWide ? <Heading level={2}>{selected?.title || target?.title || (target ? 'Conversation' : 'New conversation')}</Heading>
+          : <Selector label="Conversation" value={target?.id ?? kNew} isDisabled={busy}
             onChange={id => choose(id === kNew ? null : conversations.find(item => item.id === id) || null)}
             options={[{ value: kNew, label: 'New conversation' }, ...conversations.map(item => ({ value: item.id, label: item.title }))]} />}
       </StackItem>
@@ -94,9 +94,11 @@ export function ConversationsView({ conversations, selected, onSelect, onSend, o
     </HStack>
     {!configured ? <Banner status="warning" title={`${providerName} key not set`} description={`Add it in Settings to send messages. History is stored on this PC; assistant requests and context are sent to ${providerName}.`} /> : null}
     <ChatLayout scrollButton={null}
-      emptyState={<EmptyState headingLevel={2} title="Start a conversation" description="Ask about your files, system, or current work. Anything that changes your PC asks for approval first." />}
+      emptyState={historyUnavailable
+        ? <EmptyState headingLevel={2} title={historyFailed ? 'Conversation could not load' : 'Loading conversation'} description={historyFailed ? 'Refresh the conversation or select a different thread to continue.' : 'You can send messages once the thread is loaded.'} />
+        : <EmptyState headingLevel={2} title="Start a conversation" description="Ask about your files, system, or current work. Anything that changes your PC asks for approval first." />}
       composer={<VStack gap={2}>
-        <ChatComposer value={value} onChange={setValue} onSubmit={submit} placeholder="Message Live Desktop" isDisabled={busy} elevation="none"
+        <ChatComposer value={value} onChange={setValue} onSubmit={submit} placeholder="Message Live Desktop" isDisabled={busy || historyUnavailable} elevation="none"
           status={error ? { type: 'error', message: error } : undefined} />
         <Text type="supporting">Anything that changes your PC asks for approval first. History stays on this PC; messages are sent to {providerName}.</Text>
       </VStack>}>

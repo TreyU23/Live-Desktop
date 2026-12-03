@@ -377,7 +377,9 @@ export function App() {
   const [actions, setActions] = useState([]);
   const [memories, setMemories] = useState([]);
   const [conversations, setConversations] = useState([]);
+  const [conversationTarget, setConversationTarget] = useState(null);
   const [selectedConversation, setSelectedConversation] = useState(null);
+  const conversationUnavailable = Boolean(conversationTarget && selectedConversation?.id !== conversationTarget.id);
   const [pendingControl, setPendingControl] = useState(null);
   const [phoneRefreshing, setPhoneRefreshing] = useState(false);
   const [calendarRefreshing, setCalendarRefreshing] = useState(false);
@@ -801,17 +803,15 @@ export function App() {
 
   const selectConversation = async (summary) => {
     const selection = ++conversationSelection.current;
-    await scheduler.current?.invalidate("conversation");
-    if (selection !== conversationSelection.current) return;
-    if (!summary) {
-      conversationPath.current = null;
-      setSelectedConversation(null);
-      return;
-    }
+    const path = summary ? `/api/conversations/${summary.id}` : null;
+    conversationPath.current = path;
+    setConversationTarget(summary);
     setSelectedConversation(null);
-    conversationPath.current = `/api/conversations/${summary.id}`;
+    clearResourceStatus("conversation");
+    await scheduler.current?.invalidate("conversation");
+    if (selection !== conversationSelection.current || !path) return;
     try {
-      await scheduler.current?.refresh("conversation", conversationPath.current);
+      await scheduler.current?.refresh("conversation", path);
     } catch (error) {
       if (selection !== conversationSelection.current) return;
       if (error.status === 404) { dropMissingConversation(); return; }
@@ -824,6 +824,7 @@ export function App() {
   const dropMissingConversation = () => {
     conversationSelection.current += 1;
     conversationPath.current = null;
+    setConversationTarget(null);
     scheduler.current?.forget("conversation");
     setSelectedConversation(null);
     clearResourceStatus("conversation");
@@ -840,6 +841,7 @@ export function App() {
       await api(`/api/conversations/${id}`, { method: "DELETE" });
       scheduler.current?.forget("conversation");
       conversationPath.current = null;
+      setConversationTarget(null);
       setSelectedConversation(null);
       notify("Conversation deleted.", "success");
       await scheduler.current?.refresh("conversations").catch(() => {});
@@ -852,7 +854,11 @@ export function App() {
   };
 
   const sendMessage = async (message, conversationId = selectedConversation?.id) => {
-    if (sendPending.current) return false;
+    // The path is set synchronously when a thread is chosen, before React renders.
+    // Do not let a stale composer treat an unresolved selection as a new conversation.
+    const loadedPath = selectedConversation ? `/api/conversations/${selectedConversation.id}` : null;
+    if (sendPending.current || loadedPath !== conversationPath.current
+      || (conversationId ?? null) !== (selectedConversation?.id ?? null)) return false;
     sendPending.current = true;
     setAssistantBusy(true);
     try {
@@ -978,10 +984,12 @@ export function App() {
   const retry = async key => {
     // Only the open thread can be reloaded; with none open there is nothing to refresh (issue #36).
     if (key === "conversation" && !conversationPath.current) { clearResourceStatus(key); return; }
+    const selection = conversationSelection.current;
     resourceStates.current[key] = { ...resourceStates.current[key], manual: true, loading: true };
     setResourceStatus(current => ({ ...current, [key]: { ...resourceStates.current[key], loading: true } }));
     try { await scheduler.current?.refresh(key, key === "conversation" ? conversationPath.current : undefined); }
     catch (error) {
+      if (key === "conversation" && selection !== conversationSelection.current) return;
       if (key === "conversation" && error.status === 404) dropMissingConversation();
       else notify(error.message, 'error');
     }
@@ -1026,7 +1034,7 @@ export function App() {
           size to its content, so the Music frame sits right under the Music view. */}
       <VStack gap={0}>
         {activeView === "home" ? <HomeView system={system} systemSeries={systemSeries} health={health} controls={controls} pendingControl={pendingControl} onControl={queueControl} pendingCount={pendingCount} navigate={setActiveView} apps={apps} headerActions={headerActions}
-          states={resourceStates.current} retry={retry} onSubmit={sendMessage} busy={assistantBusy}
+          states={resourceStates.current} retry={retry} onSubmit={sendMessage} busy={assistantBusy || conversationUnavailable}
           calendarProps={{ calendar, calendarRefreshing, onCalendarDateChange: date => refreshCalendar(date, false), onRefreshCalendar: date => refreshCalendar(date, true), onOpenCalendarSettings: () => setActiveView('settings'), onOpenCalendarExternally: openCalendarExternally }}
           phoneProps={{ phone, onOpen: openPhone, onRefresh: () => refreshPhone(true), onCopy: copyPhoneName, busy: pendingControl === 'phone', refreshing: phoneRefreshing }}
           mediaProps={{ musicProvider, musicPlayer, musicConfigured: Boolean(musicConnection.embedUrl), onOpenMusic: () => setActiveView('music'), onMusicAction: controlMusic, onOpenMusicExternally: openMusicExternally }} /> : null}
@@ -1035,7 +1043,7 @@ export function App() {
 
         {activeView === "approvals" ? boundary("actions", "Approvals", <ApprovalsView actions={actions} onApprove={(id) => updateAction(id, "approve")} onReject={(id) => updateAction(id, "reject")} headerActions={headerActions} />) : null}
         {activeView === "memories" ? boundary("memories", "Memories", <MemoriesView memories={memories} onCreate={createMemory} onDelete={deleteMemory} headerActions={headerActions} />) : null}
-        {activeView === "conversations" ? <ConversationsView conversations={conversations} selected={selectedConversation} onSelect={selectConversation} onSend={sendMessage} onDelete={deleteConversation} busy={assistantBusy} profileName={activeProfile.name} configured={health.configured} providerName={assistantProvider(health.provider).name} actions={actions} onApprove={(id) => updateAction(id, "approve")} onReject={(id) => updateAction(id, "reject")} headerActions={headerActions} /> : null}
+        {activeView === "conversations" ? <ConversationsView conversations={conversations} selected={selectedConversation} target={conversationTarget} historyUnavailable={conversationUnavailable} historyFailed={Boolean(resourceStatus.conversation?.error)} onSelect={selectConversation} onSend={sendMessage} onDelete={deleteConversation} busy={assistantBusy} profileName={activeProfile.name} configured={health.configured} providerName={assistantProvider(health.provider).name} actions={actions} onApprove={(id) => updateAction(id, "approve")} onReject={(id) => updateAction(id, "reject")} headerActions={headerActions} /> : null}
         {activeView === "music" ? <MusicView musicProvider={musicProvider} musicProviderId={musicProviderId} onMusicProviderChange={switchMusicProvider} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicAction={controlMusic} onOpenMusicExternally={openMusicExternally} onOpenSettings={() => setActiveView("settings")} headerActions={headerActions} /> : null}
         {musicMounted && musicConnection.embedUrl ? <MusicFrame providerId={musicProviderId} provider={musicProvider} embedUrl={musicConnection.embedUrl} isActive={activeView === "music"} /> : null}
         {activeView === "settings" ? <SettingsView activeProfile={activeProfile} onManageProfiles={() => setProfileMenuOpen(true)} onOpenApprovals={() => setActiveView("approvals")} onRestart={() => runLifecycle("restart")} onShutdown={() => setShutdownOpen(true)} lifecycleBusy={lifecycleState !== "idle"} phone={phone} onOpenPhone={openPhone} headerActions={headerActions} appearance={appearance} onAppearanceChange={setAppearance} accentId={accent.id} onAccentChange={setAccentId} calendar={calendar} onConnectCalendar={connectICloudCalendar} onDisconnectCalendar={disconnectICloudCalendar} musicProviderId={musicProviderId} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicProviderChange={switchMusicProvider} onSaveMusic={saveMusicConnection} onDisconnectMusic={disconnectMusic} onRefreshMusic={() => refreshMusicPlayer(true)} onOpenMusic={() => setActiveView("music")} assistantSettings={assistantSettings} onAssistantProviderChange={switchAssistantProvider} onSaveApiKey={saveApiKey} onDeleteApiKey={deleteApiKey} /> : null}
