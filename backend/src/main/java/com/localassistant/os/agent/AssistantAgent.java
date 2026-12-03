@@ -42,11 +42,11 @@ public class AssistantAgent {
     /** Model calls allowed in one request before it stops with a tool-call limit error. */
     static final int MAX_MODEL_TURNS = 8;
 
-    /** Thrown when a chat request runs past {@link #AGENT_DEADLINE}; nothing is saved. */
+    /** Thrown when a chat request runs past {@link #AGENT_DEADLINE}; the chat turn is not saved. */
     public static final class AgentDeadlineException extends IllegalStateException {
         public AgentDeadlineException() {
             super("The assistant ran out of time for this request (" + AGENT_DEADLINE.toSeconds()
-                    + "s). Nothing was saved; try a narrower request.");
+                    + "s). This chat turn was not saved; try a narrower request.");
         }
     }
 

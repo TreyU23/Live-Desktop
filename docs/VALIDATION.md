@@ -21,7 +21,7 @@ $env:JAVA_HOME = (Resolve-Path '.tools\jdk-21').Path
 .\mvnw.cmd -pl backend test --no-transfer-progress
 ```
 
-Workspace and action tests cover directory overlap, unavailable roots, and approval reuse across backend restarts and workspace changes. The startup script uses an isolated Local AppData directory and checks that the launcher creates the workspace outside the staged install.
+Workspace and action tests cover directory overlap, unavailable roots, approval reuse across backend restarts and workspace changes, and atomic chat-proposal publication with saved message provenance. The startup script uses an isolated Local AppData directory and checks that the launcher creates the workspace outside the staged install.
 
 Live pipe tests can skip when the bridge is absent; credential compatibility needs the DLL. `StatePerformanceTest` is intentionally opt-in. Report skips separately from passes.
 
@@ -43,6 +43,7 @@ node frontend/tests/browser-manual-refresh.mjs
 node frontend/tests/browser-media-mute.mjs
 node frontend/tests/browser-conversation-refresh.mjs
 node frontend/tests/browser-profile-delete.mjs
+node frontend/tests/browser-approval-origin.mjs
 node frontend/tests/browser-profile-sync.mjs
 node frontend/tests/browser-state-recovery.mjs
 node frontend/tests/browser-redesign.mjs
@@ -61,6 +62,7 @@ Playwright uses Microsoft Edge; `BROWSER_TEST_BASE_URL` selects another test ser
 | `browser-manual-refresh.mjs` | Phone Link and iCloud Calendar each send a cache-bypassing read after an overlapping routine poll |
 | `browser-conversation-refresh.mjs` | "Refresh conversation" after a failed thread load reloads that thread (never the thread list); sending is blocked until the selected thread loads, then uses its ID; a thread deleted elsewhere (404) closes with a notice and offers no refresh or delete |
 | `browser-profile-delete.mjs` | A profile delete whose profile list cannot be saved (storage full) keeps the page and the list and reports it; deleting again is safe, saves the list and switches to the original profile |
+| `browser-approval-origin.mjs` | The approval sheet and inline queue show the originating user request separately from the assistant’s reason, or say when the saved message is missing |
 | `browser-profile-sync.mjs` | A stale tab renames its profile without dropping a new profile; two tabs see updates without switching their active profile |
 | `browser-state-recovery.mjs` | The notice about a set-aside state file shows on every view (and at 390 px without overflow), names the file, can be dismissed, stays dismissed after a reload, returns for a newer file, and is absent when nothing was set aside |
 | `browser-redesign.mjs` | Seven views at 1920/1440/1280/768/390/320 px; overflow and side-navigation/drawer placement (waits for the viewport’s expected navigation), Approvals expandable rows (reusable scope, literal content), approval dialog (opens only for new requests, focus contained, Escape returns focus to the composer, Don’t Allow/Allow write through, no one-shot promise, literal content), drafts, keyboard focus, saved appearance and accent presets (including hex migration), no Reduce transparency, loading/zero/stale/retry, calendar and phone panels, and no Content Security Policy violations |

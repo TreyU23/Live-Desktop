@@ -386,7 +386,7 @@ Backend contracts include:
 - State format remains version 1 unless deliberately migrated.
 - Targeted defensive reads avoid loading unrelated history.
 - Writes atomically replace disk state before publishing in-memory state.
-- Approval persistence is synchronous.
+- First-use assistant proposals are saved with their chat turn. Direct requests and reused approvals are persisted synchronously.
 
 Credential requirements:
 

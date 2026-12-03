@@ -153,7 +153,7 @@ public class StateStore {
     private static AssistantAction interruptedIfApproved(AssistantAction action) {
         if (!"approved".equals(action.status())) return action;
         return new AssistantAction(action.id(), action.kind(), "failed", action.arguments(), action.reason(),
-                null, kInterruptedMessage, action.createdAt(), action.updatedAt());
+                null, kInterruptedMessage, action.createdAt(), action.updatedAt(), action.origin());
     }
 
     /**
@@ -308,9 +308,19 @@ public class StateStore {
      */
     public ConversationMessage appendTurn(Conversation turn, String userContent, String assistantContent)
             throws IOException {
+        var user = new ConversationMessage(UUID.randomUUID().toString(), "user", userContent, Instant.now().toString());
+        return appendTurn(turn, user, assistantContent, List.of());
+    }
+
+    public ConversationMessage appendTurn(Conversation turn, ConversationMessage user, String assistantContent,
+            List<AssistantAction> pendingActions) throws IOException {
         return locked(() -> {
             String now = Instant.now().toString();
-            ConversationMessage user = new ConversationMessage(UUID.randomUUID().toString(), "user", userContent, now);
+            var origin = new AssistantAction.Origin(turn.id(), user.id());
+            if (!"user".equals(user.role()) || pendingActions.stream().anyMatch(action ->
+                    !"pending".equals(action.status()) || !origin.equals(action.origin()))) {
+                throw new IllegalArgumentException("Approval drafts must belong to the saved user turn.");
+            }
             ConversationMessage reply = new ConversationMessage(UUID.randomUUID().toString(), "assistant", assistantContent, now);
             AppState state = state();
             var conversations = new ArrayList<Conversation>();
@@ -328,7 +338,10 @@ public class StateStore {
                 if (!turn.messages().isEmpty()) throw new IllegalArgumentException("Conversation not found.");
                 conversations.add(withTurn(new Conversation(turn.id(), turn.title(), List.of(), now, now), user, reply, now));
             }
-            commit(new AppState(1, conversations, state.memories(), state.actions()));
+            var actions = new ArrayList<>(state.actions());
+            pendingActions.forEach(action -> actions.add(copyAction(action)));
+            pruneFinished(actions);
+            commit(new AppState(1, conversations, state.memories(), actions));
             return reply;
         });
     }
@@ -431,11 +444,11 @@ public class StateStore {
 
     public AssistantAction addAction(
             String kind, Map<String, Object> arguments, String reason) throws IOException {
+        return saveAction(AssistantAction.proposal(kind, arguments, reason, null));
+    }
+
+    public AssistantAction saveAction(AssistantAction action) throws IOException {
         return locked(() -> {
-            String now = Instant.now().toString();
-            AssistantAction action = new AssistantAction(
-                    UUID.randomUUID().toString(), kind, "pending", Map.copyOf(arguments), reason,
-                    null, null, now, now);
             AppState state = state();
             var actions = new ArrayList<>(state.actions());
             actions.add(copyAction(action));
@@ -456,7 +469,7 @@ public class StateStore {
                     updated = update.apply(copyAction(action));
                     updated = new AssistantAction(
                             updated.id(), updated.kind(), updated.status(), updated.arguments(), updated.reason(),
-                            updated.result(), updated.error(), updated.createdAt(), Instant.now().toString());
+                            updated.result(), updated.error(), updated.createdAt(), Instant.now().toString(), updated.origin());
                     updated = copyAction(updated);
                     actions.add(updated);
                 } else {

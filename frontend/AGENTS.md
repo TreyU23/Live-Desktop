@@ -10,7 +10,7 @@ When implementing from a selected generated mock, treat that image as the source
 
 - Astryx redesign implemented November 15, 2026 from the user's plan (project doc `claude/astryx-redesign-plan.md`) and concept screens; it supersedes the glass and Flight Deck bullets below wherever they conflict. See `../DESIGN.md`. Astryx components on the local `live-desktop` theme (neutral + Segoe UI Variable, no web fonts); four preset accents as built themes; Light/Dark/System per profile. No project stylesheet, no glass, no Reduce transparency. Follow the ASTRYX block at the end of this file.
 - Sanctioned exceptions to "no raw elements": the SVG `ResourceGauge` and `Sparkline` (token colors only) and the provider iframe in `MusicFrame`. Instruments use `--color-icon-success/warning/error` because plain `--color-warning` fails 3:1 on light cards.
-- Approvals: inline **Don’t Allow / Allow** plus an expandable row with full content and reusable scope. Memories keeps **Add memory** in a dialog. Both differ from the concepts on purpose and were reported to the user.
+- Approvals: inline **Don’t Allow / Allow** plus an expandable row with full content, reusable scope and a “You asked” preview when available. Memories keeps **Add memory** in a dialog. Both differ from the concepts on purpose and were reported to the user.
 - The built app ships a CSP (`vite.config.mjs`); any new inline `<style>` from an Astryx upgrade needs its hash added there. The provider iframe is sandboxed.
 
 Glass history (November 14, 2026; superseded by Astryx):

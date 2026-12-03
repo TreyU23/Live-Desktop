@@ -1,18 +1,23 @@
 package com.localassistant.os.service;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.localassistant.os.error.ClientErrors;
 import com.localassistant.os.model.AssistantAction;
+import com.localassistant.os.model.Conversation;
 import com.localassistant.os.store.StateStore;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -44,9 +49,39 @@ public class ActionService {
     }
 
     public List<AssistantAction> list(String status) {
-        return store.actions().stream()
-                .filter(action -> status == null || status.isBlank() || action.status().equals(status))
+        return store.actions().stream().filter(action -> matchesStatus(action, status)).toList();
+    }
+
+    public record ActionView(@JsonUnwrapped AssistantAction action, AssistantAction.Origin origin, String originatingMessage) {}
+
+    public List<ActionView> listForDisplay(String status) {
+        var conversations = new HashMap<String, Optional<Conversation>>();
+        return list(status).stream()
+                .map(action -> forDisplay(action, id -> conversations.computeIfAbsent(id, store::conversation)))
                 .toList();
+    }
+
+    public ActionView forDisplay(AssistantAction action) {
+        return forDisplay(action, store::conversation);
+    }
+
+    private static ActionView forDisplay(AssistantAction action, Function<String, Optional<Conversation>> findConversation) {
+        var origin = action.origin();
+        var text = origin == null || origin.conversationId() == null || origin.userMessageId() == null
+                ? null : findConversation.apply(origin.conversationId())
+                .stream().flatMap(conversation -> conversation.messages().stream())
+                .filter(message -> "user".equals(message.role()) && origin.userMessageId().equals(message.id()))
+                .findFirst().map(message -> message.content()).orElse(null);
+        return new ActionView(action, origin, excerpt(text));
+    }
+
+    private static boolean matchesStatus(AssistantAction action, String status) {
+        return status == null || status.isBlank() || action.status().equals(status);
+    }
+
+    private static String excerpt(String text) {
+        if (text == null || text.codePointCount(0, text.length()) <= 400) return text;
+        return text.substring(0, text.offsetByCodePoints(0, 400)) + "…";
     }
 
     public AssistantAction propose(String kind, Map<String, Object> arguments, String reason) throws IOException {
@@ -58,9 +93,16 @@ public class ActionService {
         }
         String approvalKey = approvalKey(kind, storedArguments);
         boolean previouslyApproved = hasPreviousApproval(approvalKey);
-        AssistantAction action = store.addAction(
-                kind, storedArguments, requireString(reason, "reason", 1, 2_000));
-        return previouslyApproved ? approve(action.id()) : action;
+        ChatActionDrafts drafts = ChatActionDrafts.current();
+        AssistantAction action = AssistantAction.proposal(kind, storedArguments,
+                requireString(reason, "reason", 1, 2_000), drafts == null ? null : drafts.origin());
+        if (previouslyApproved) {
+            // The existing reusable approval still applies; record its outcome even if the reply fails.
+            return executeApproved(store.saveAction(replaceStatus(action, "approved", null, null)));
+        }
+        if (drafts == null) return store.saveAction(action);
+        drafts.add(action);
+        return action;
     }
 
     public AssistantAction reject(String id) throws IOException {
@@ -76,11 +118,15 @@ public class ActionService {
             return replaceStatus(action, "approved", null, null);
         });
 
+        return executeApproved(approved);
+    }
+
+    private AssistantAction executeApproved(AssistantAction approved) throws IOException {
         try {
             Object result = execute(approved);
-            return store.updateAction(id, action -> replaceStatus(action, "completed", result, null));
+            return store.updateAction(approved.id(), action -> replaceStatus(action, "completed", result, null));
         } catch (Exception error) {
-            return store.updateAction(id, action -> replaceStatus(action, "failed", null, ClientErrors.message(error)));
+            return store.updateAction(approved.id(), action -> replaceStatus(action, "failed", null, ClientErrors.message(error)));
         }
     }
 
@@ -205,7 +251,7 @@ public class ActionService {
             AssistantAction action, String status, Object result, String error) {
         return new AssistantAction(
                 action.id(), action.kind(), status, action.arguments(), action.reason(), result, error,
-                action.createdAt(), action.updatedAt()).compacted();
+                action.createdAt(), action.updatedAt(), action.origin()).compacted();
     }
 
     private URI parseWebUri(String value) {
