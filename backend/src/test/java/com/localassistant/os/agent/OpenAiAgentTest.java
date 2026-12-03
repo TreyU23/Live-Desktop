@@ -42,6 +42,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 class OpenAiAgentTest {
@@ -54,12 +56,14 @@ class OpenAiAgentTest {
         deleter.shutdownNow();
     }
 
-    @Test
-    void profileDeletedDuringACallThatRanPastTheDeadlineIsReportedAsADeletion() throws Exception {
-        // A deletion that lands while the call fails past the deadline used to come back as a timeout.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void profileDeletedDuringACallThatRanPastTheDeadlineIsReportedAsADeletion(boolean callSucceeded) throws Exception {
+        // Suspension.close throws either the primary error or a suppressed one, depending on the call.
         DashboardContextService dashboard = mock(DashboardContextService.class);
         when(dashboard.contextForPrompt(anyString())).thenReturn("");
         OpenAIClient client = mock(OpenAIClient.class, RETURNS_DEEP_STUBS);
+        Response response = emptyReply();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         when(client.responses().create(any(ResponseCreateParams.class), any(RequestOptions.class))).thenAnswer(call -> {
             deleter.submit(() -> {
@@ -67,6 +71,7 @@ class OpenAiAgentTest {
                 return null;
             }).get(5, TimeUnit.SECONDS);
             while (System.nanoTime() < deadline) Thread.sleep(5);
+            if (callSucceeded) return response;
             throw new IllegalStateException("request timed out");
         });
         ProfileClientPool pool = mock(ProfileClientPool.class);

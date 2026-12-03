@@ -93,21 +93,22 @@ public final class ProfileLifecycle {
     }
 
     /**
-     * Releases this thread's shared lease until the returned suspension is closed. Use around long
-     * calls that do not touch profile state. Closing throws {@link ProfileDeletedException} if the
-     * profile was deleted in the meantime.
-     */
-    /**
-     * When a call made under {@link #suspend} fails and the profile was deleted meanwhile, closing the suspension
-     * throws {@link ProfileDeletedException}, which Java attaches to the call's exception as suppressed. Callers rethrow
-     * it before retrying or mapping the error, so the deletion always wins (issue #27).
+     * When a profile is deleted during a suspended call, closing the suspension throws
+     * {@link ProfileDeletedException} directly if the call succeeded, or as a suppressed exception
+     * if it failed. Callers rethrow it before mapping an error or retrying (issues #27 and #54).
      */
     public static void rethrowIfDeleted(Throwable error) {
+        if (error instanceof ProfileDeletedException deleted) throw deleted;
         for (Throwable suppressed : error.getSuppressed()) {
             if (suppressed instanceof ProfileDeletedException deleted) throw deleted;
         }
     }
 
+    /**
+     * Releases this thread's shared lease until the returned suspension is closed. Use around long
+     * calls that do not touch profile state. Closing throws {@link ProfileDeletedException} if the
+     * profile was deleted in the meantime.
+     */
     public static Suspension suspend() {
         Lease current = CURRENT.get();
         if (current == null || !current.held) return () -> {};
