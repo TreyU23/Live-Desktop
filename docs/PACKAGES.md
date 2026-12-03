@@ -12,7 +12,9 @@ $releaseHash = (Get-FileHash .\dist\Live-Desktop-windows-x64.zip -Algorithm SHA2
 "$releaseHash  Live-Desktop-windows-x64.zip" | Set-Content .\dist\Live-Desktop-windows-x64.zip.sha256 -Encoding ascii
 ```
 
-Omit `-IncludeJavaRuntime` only when recipients already have Java 21. The ZIP contains four native binaries, extracted backend JAR/libraries/CDS, client assets, documentation, bootstrap script, `.env.example` and a SHA-256 manifest. It excludes saved data, credentials, `.env`, logs and dependency caches. Source rebuild commands require a full checkout. `-SkipBuild` reuses artifacts and runs no tests.
+Omit `-IncludeJavaRuntime` only when recipients already have Java 21. The ZIP contains four native binaries, extracted backend JAR/libraries/CDS, client assets, documentation, bootstrap script, `.env.example` and a SHA-256 manifest. It excludes saved data, credentials, `.env`, logs and dependency caches. Packaging writes a temporary ZIP, verifies its entries, and calculates its checksum before replacing an existing runtime ZIP. A failed write or verification leaves the previous package in place. Source rebuild commands require a full checkout. `-SkipBuild` reuses artifacts and runs no tests.
+
+Run `.\scripts	est-package-preservation.ps1` to verify that a packaging failure preserves the prior ZIP. It uses synthetic files and does not touch the working distribution.
 
 ## Publish and download through Maven
 

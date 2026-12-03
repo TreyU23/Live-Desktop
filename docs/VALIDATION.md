@@ -76,6 +76,7 @@ After a successful production build:
 
 ```powershell
 .\scripts\package-production.ps1 -SkipBuild -IncludeJavaRuntime
+.\scripts\test-package-preservation.ps1 # Synthetic failure and replacement check
 .\scripts\test-production-startup.ps1 -PackagePath .\dist\Live-Desktop-windows-x64.zip
 ```
 
