@@ -17,6 +17,7 @@ import com.localassistant.os.model.ConversationMessage;
 import com.localassistant.os.profile.ProfileLifecycle;
 import com.localassistant.os.service.DashboardContextService;
 import com.openai.client.OpenAIClient;
+import com.openai.core.ObjectMappers;
 import com.openai.core.RequestOptions;
 import com.openai.core.http.Headers;
 import com.openai.errors.BadRequestException;
@@ -170,11 +171,12 @@ class OpenAiAgentTest {
     }
 
     private static ResponseOutputItem toolCallItem() {
-        ResponseOutputItem item = mock(ResponseOutputItem.class);
-        when(item.isFunctionCall()).thenReturn(true);
-        when(item.asFunctionCall()).thenReturn(ResponseFunctionToolCall.builder()
-                .callId("call_1").name("list_workspace_files").arguments("{}").build());
-        return item;
+        return toolCallItem("call_1");
+    }
+
+    private static ResponseOutputItem toolCallItem(String id) {
+        return ResponseOutputItem.ofFunctionCall(ResponseFunctionToolCall.builder()
+                .callId(id).name("list_workspace_files").arguments("{}").build());
     }
 
     private static ResponseOutputItem textItem(String text) {
@@ -215,6 +217,37 @@ class OpenAiAgentTest {
         assertThat(sent).extracting(item -> item.isMessage() ? "message" : item.isReasoning() ? "reasoning"
                 : item.isFunctionCall() ? "function_call" : item.isFunctionCallOutput() ? "function_call_output" : "other")
                 .containsExactly("message", "reasoning", "function_call", "function_call_output");
+    }
+
+    @Test
+    void allModelItemsAreReplayedInOrderBeforeAnyToolResults() throws Exception {
+        ResponseOutputMessage preamble = ResponseOutputMessage.builder()
+                .id("msg_1").status(ResponseOutputMessage.Status.COMPLETED)
+                .addContent(ResponseOutputText.builder().text("Checking your files.").annotations(List.of()).build())
+                .build();
+        var mapper = ObjectMappers.jsonMapper();
+        var extension = mapper.readTree("""
+                {"type":"future_provider_item","id":"future_1","data":{"kept":true}}""");
+        var extensionItem = mapper.treeToValue(extension, ResponseOutputItem.class);
+        OpenAIClient client = clientAnswering(reply(ResponseStatus.COMPLETED, null,
+                reasoningItem(), ResponseOutputItem.ofMessage(preamble), extensionItem,
+                toolCallItem(), toolCallItem("call_2")), emptyReply());
+        AssistantToolRunner tools = mock(AssistantToolRunner.class);
+        when(tools.run(anyString(), any())).thenReturn(Map.of("files", List.of()));
+
+        agentUsing(client, tools).reply(CONVERSATION, "sk-test", System.nanoTime() + BUDGET);
+
+        ArgumentCaptor<ResponseCreateParams> params = ArgumentCaptor.forClass(ResponseCreateParams.class);
+        verify(client.responses(), times(2)).create(params.capture(), any(RequestOptions.class));
+        List<ResponseInputItem> sent = params.getAllValues().getLast().input().orElseThrow().response().orElseThrow();
+        assertThat(sent).extracting(item -> item.isMessage() ? "user" : item.isReasoning() ? "reasoning"
+                : item.isResponseOutputMessage() ? "assistant" : item.isFunctionCall() ? "call"
+                : item.isFunctionCallOutput() ? "result" : "extension")
+                .containsExactly("user", "reasoning", "assistant", "extension", "call", "call", "result", "result");
+        assertThat(sent.get(2).asResponseOutputMessage()).isEqualTo(preamble);
+        assertThat(mapper.valueToTree(sent.get(3)).equals(extension)).isTrue();
+        assertThat(sent.get(6).asFunctionCallOutput().callId()).isEqualTo("call_1");
+        assertThat(sent.get(7).asFunctionCallOutput().callId()).isEqualTo("call_2");
     }
 
     @Test

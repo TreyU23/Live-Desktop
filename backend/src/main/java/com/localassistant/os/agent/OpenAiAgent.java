@@ -7,6 +7,7 @@ import com.localassistant.os.profile.ProfileContext;
 import com.localassistant.os.profile.ProfileLifecycle;
 import com.localassistant.os.service.DashboardContextService;
 import com.openai.client.OpenAIClient;
+import com.openai.core.ObjectMappers;
 import com.openai.core.RequestOptions;
 import com.openai.errors.OpenAIIoException;
 import com.openai.errors.OpenAIServiceException;
@@ -133,15 +134,14 @@ public class OpenAiAgent {
                     return text.isBlank() ? "I could not produce a text response." : text;
                 }
 
-                // Send the reasoning back with the calls it led to, in the order the model produced them.
-                for (ResponseOutputItem item : response.output()) {
-                    if (item.isReasoning()) {
-                        inputs.add(ResponseInputItem.ofReasoning(item.asReasoning()));
-                        continue;
-                    }
+                // Replay the entire response in its original order before adding any local tool results.
+                List<ResponseOutputItem> modelOutput = response.output();
+                for (ResponseOutputItem item : modelOutput) {
+                    inputs.add(replayItem(item));
+                }
+                for (ResponseOutputItem item : modelOutput) {
                     if (!item.isFunctionCall()) continue;
                     ResponseFunctionToolCall call = item.asFunctionCall();
-                    inputs.add(ResponseInputItem.ofFunctionCall(call));
                     Object output;
                     try {
                         output = tools.run(call.name(), call.arguments());
@@ -157,5 +157,13 @@ public class OpenAiAgent {
             }
             throw new IllegalStateException("The assistant exceeded the tool-call limit for one request.");
         }
+    }
+
+    private static ResponseInputItem replayItem(ResponseOutputItem item) {
+        if (item.isMessage()) return ResponseInputItem.ofResponseOutputMessage(item.asMessage());
+        if (item.isReasoning()) return ResponseInputItem.ofReasoning(item.asReasoning());
+        if (item.isFunctionCall()) return ResponseInputItem.ofFunctionCall(item.asFunctionCall());
+        // The SDK's input union also preserves raw JSON for response variants it does not recognize.
+        return ObjectMappers.jsonMapper().convertValue(item, ResponseInputItem.class);
     }
 }
