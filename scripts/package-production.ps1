@@ -7,6 +7,7 @@ New-Item -ItemType Directory -Path $distribution -Force | Out-Null
 $stage = Join-Path $distribution ('package-' + [Guid]::NewGuid().ToString('N'))
 $packageRoot = Join-Path $stage 'Live-Desktop'
 $archive = Join-Path $distribution 'Live-Desktop-windows-x64.zip'
+$pendingArchive = Join-Path $distribution ('Live-Desktop-windows-x64-' + [Guid]::NewGuid().ToString('N') + '.tmp')
 try {
     New-Item -ItemType Directory -Path $packageRoot -Force | Out-Null
     $files = @('start.cmd', '.env.example', 'README.md', 'PRODUCT.md', 'DESIGN.md', 'backend\README.md', 'frontend\README.md', 'native\README.md', 'scripts\bootstrap-java.ps1', 'scripts\local-session.ps1')
@@ -54,22 +55,44 @@ This package contains no saved user data, .env, logs, node_modules, or build too
     # ZipFile.CreateFromDirectory on Windows PowerShell 5.1 (.NET Framework) stores '\' separators,
     # which the ZIP specification forbids and non-Windows/7-Zip extractors mishandle.
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
-    $zipStream = [IO.File]::Open($archive, [IO.FileMode]::CreateNew)
-    $zip = New-Object IO.Compression.ZipArchive($zipStream, [IO.Compression.ZipArchiveMode]::Create)
+    $stagedFiles = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
+    $zipStream = [IO.File]::Open($pendingArchive, [IO.FileMode]::CreateNew)
     try {
-        foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File -Force) {
+        $zip = New-Object IO.Compression.ZipArchive($zipStream, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($file in $stagedFiles) {
+                $entryName = $file.FullName.Substring($stage.Length + 1).Replace('\', '/')
+                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryName, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            }
+        } finally { $zip.Dispose() }
+    } finally { $zipStream.Dispose() }
+
+    # Reopen the finished ZIP before publishing it and check its central directory.
+    $verifiedZip = [IO.Compression.ZipFile]::OpenRead($pendingArchive)
+    try {
+        if ($verifiedZip.Entries.Count -ne $stagedFiles.Count) { throw 'Package verification failed: wrong entry count.' }
+        foreach ($file in $stagedFiles) {
             $entryName = $file.FullName.Substring($stage.Length + 1).Replace('\', '/')
-            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryName, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            $entry = $verifiedZip.GetEntry($entryName)
+            if ($null -eq $entry -or $entry.Length -ne $file.Length) { throw "Package verification failed: $entryName." }
         }
-    } finally { $zip.Dispose(); $zipStream.Dispose() }
+    } finally { $verifiedZip.Dispose() }
+
+    # Compute the checksum before publication so a hashing error also leaves the previous ZIP intact.
+    $archiveHash = (Get-FileHash -LiteralPath $pendingArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ([IO.File]::Exists($archive)) {
+        # Both paths are on the same volume. Replace does not delete the old archive first.
+        [IO.File]::Replace($pendingArchive, $archive, [NullString]::Value)
+    } else {
+        [IO.File]::Move($pendingArchive, $archive)
+    }
     Write-Output "Packaged $archive"
     # The release tag message carries this line so the hash is covered by the tag signature (issue #12).
-    $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Output "Tag message line: Live-Desktop-windows-x64.zip SHA-256: $archiveHash"
 } finally {
+    Remove-Item -LiteralPath $pendingArchive -Force -ErrorAction SilentlyContinue
     $resolvedStage = [IO.Path]::GetFullPath($stage)
-    if ($resolvedStage.StartsWith([IO.Path]::GetFullPath($distribution) + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    if ($resolvedStage.StartsWith([IO.Path]::GetFullPath($distribution) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
         Remove-Item -LiteralPath $resolvedStage -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

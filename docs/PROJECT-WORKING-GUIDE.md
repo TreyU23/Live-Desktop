@@ -154,8 +154,8 @@ Source builds require:
 
 - Windows with the required native development tooling
 - Java 21
-- Node.js 20.19+ or 22.12+, as currently documented
-- pnpm
+- Node.js 22.13+ (required by pnpm 11.25.0)
+- pnpm 11.25.0 (pinned in `frontend/package.json`)
 - Visual Studio 2022 Build Tools with Desktop development with C++
 - CMake
 - A Windows SDK containing C++/WinRT
@@ -273,7 +273,7 @@ Desktop layout:
 - Overview: instrument tiles, pending banner, This PC beside Controls, Ask Live Desktop, Calendar/Now playing/Phone, Connections beside Recent activity.
 - System Info uses a Live / Specifications segmented control.
 - Conversations uses a thread panel beside the chat; Settings is a section list beside grouped rows.
-- Conversations has a destructive **Delete** button beside the open thread title. It asks for confirmation, then calls `DELETE /api/conversations/{id}`, which removes the conversation from the state file and memory; the UI clears the open copy and the scheduler's cached copy. Memories and approvals are separate and are not removed with a conversation.
+- Conversations has a destructive **Delete** button beside the open thread title. It asks for confirmation, then calls `DELETE /api/conversations/{id}`, which removes the conversation from live state on disk and in memory; the UI clears the open copy and the scheduler's cached copy. Memories and approvals are separate and are not removed with a conversation. Kept recovery files are also separate and can be deleted after confirmation from the notice or Settings.
 
 Below 768px:
 
@@ -386,7 +386,7 @@ Backend contracts include:
 - State format remains version 1 unless deliberately migrated.
 - Targeted defensive reads avoid loading unrelated history.
 - Writes atomically replace disk state before publishing in-memory state.
-- Approval persistence is synchronous.
+- First-use assistant proposals are saved with their chat turn. Direct requests and reused approvals are persisted synchronously.
 
 Credential requirements:
 

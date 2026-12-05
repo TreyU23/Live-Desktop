@@ -25,6 +25,7 @@ class ActionServiceTest {
 
     private Path root;
     private ActionService actions;
+    private StateStore store;
     private MemoryService memories;
     private WindowsSystemControlService systemControls;
     private AssistantProperties properties;
@@ -35,12 +36,58 @@ class ActionServiceTest {
         root = Files.createDirectory(temp.resolve("workspace"));
         properties.setDataDir(temp.resolve("profile-data").toString());
         properties.setWorkspaceRoot(root.toString());
-        StateStore store = new StateStore(new ProfilePaths(properties));
+        store = new StateStore(new ProfilePaths(properties));
         WorkspaceService workspace = new WorkspaceService(properties);
         memories = new MemoryService(store);
         systemControls = mock(WindowsSystemControlService.class);
         when(systemControls.supports("wifi")).thenReturn(true);
         actions = new ActionService(store, workspace, memories, systemControls);
+    }
+
+    @Test
+    void pendingChatActionStaysPrivateUntilItsTurnCommitsAndKeepsItsOrigin() throws Exception {
+        var conversation = store.conversationForTurn(null);
+        var user = new com.localassistant.os.model.ConversationMessage("user-message", "user", "Remember that I like tea.", "now");
+        String actionId;
+        try (var drafts = ChatActionDrafts.open(conversation.id(), user.id())) {
+            var action = actions.propose("remember", Map.of("content", "Likes tea", "category", "preference"), "Test.");
+            actionId = action.id();
+            assertThat(actions.listForDisplay("pending")).isEmpty();
+            store.appendTurn(conversation, user, "Queued for review.", drafts.actions());
+        }
+        store.clearCurrentCache();
+        var view = actions.listForDisplay("pending").getFirst();
+        assertThat(view.action().id()).isEqualTo(actionId);
+        assertThat(view.action().origin()).isEqualTo(new AssistantAction.Origin(conversation.id(), user.id()));
+        assertThat(view.originatingMessage()).isEqualTo(user.content());
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var json = mapper.valueToTree(view);
+        assertThat(json.path("id").asText()).isEqualTo(actionId);
+        assertThat(json.path("origin").path("userMessageId").asText()).isEqualTo(user.id());
+        assertThat(mapper.valueToTree(view.action()).has("origin")).isFalse();
+        assertThat(json.path("originatingMessage").asText()).isEqualTo(user.content());
+        assertThat(actions.forDisplay(actions.reject(actionId)).originatingMessage()).isEqualTo(user.content());
+        store.deleteConversation(conversation.id());
+        assertThat(actions.listForDisplay(null).getFirst().originatingMessage()).isNull();
+        assertThat(store.actions().getFirst().status()).isEqualTo("rejected");
+    }
+
+    @Test
+    void abandonedChatDraftsNeverBecomePendingAndDoNotAffectLaterDirectActions() throws Exception {
+        var conversation = store.conversationForTurn(null);
+        assertThatThrownBy(() -> {
+            try (var drafts = ChatActionDrafts.open(conversation.id(), "abandoned-user-message")) {
+                actions.propose("remember", Map.of("content", "Likes tea", "category", "preference"), "Uncommitted.");
+                assertThat(drafts.actions()).hasSize(1);
+                throw new java.io.IOException("The reply did not complete.");
+            }
+        }).hasMessage("The reply did not complete.");
+        store.clearCurrentCache();
+        assertThat(store.actions()).isEmpty();
+        assertThat(store.conversationSummaries()).isEmpty();
+        var direct = actions.propose("remember", Map.of("content", "Likes tea", "category", "preference"), "Direct.");
+        assertThat(direct.origin()).isNull();
+        assertThat(store.actions()).hasSize(1);
     }
 
     @Test

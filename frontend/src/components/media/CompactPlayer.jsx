@@ -8,7 +8,7 @@ import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { icons } from '../ui/icons.js';
 import { formatPlaybackTime } from '../../presentation/formatters.js';
 
-// Metadata and commands come from the Windows media session; the provider iframe lives in App.jsx.
+// Playback uses the Windows media session; mute controls the default Windows audio output.
 export function CompactPlayer({ musicProvider, musicPlayer, musicConfigured, onOpenMusic, onMusicAction, onOpenMusicExternally, fullView = false }) {
   const progress = musicPlayer.duration ? Math.min(100, (musicPlayer.elapsed / musicPlayer.duration) * 100) : 0;
   return <VStack gap={3}>
@@ -36,7 +36,7 @@ export function CompactPlayer({ musicProvider, musicPlayer, musicConfigured, onO
       <IconButton variant="ghost" label="Previous track" icon={<Icon icon={icons.SkipBack} />} onClick={() => onMusicAction('previous')} />
       <IconButton variant="primary" label={musicPlayer.playing ? 'Pause' : 'Play'} icon={<Icon icon={musicPlayer.playing ? icons.Pause : icons.Play} />} onClick={() => onMusicAction(musicPlayer.playing ? 'pause' : 'play')} />
       <IconButton variant="ghost" label="Next track" icon={<Icon icon={icons.SkipForward} />} onClick={() => onMusicAction('next')} />
-      <IconButton variant={musicPlayer.muted ? 'secondary' : 'ghost'} label="Toggle mute" aria-pressed={Boolean(musicPlayer.muted)} icon={<Icon icon={musicPlayer.muted ? icons.VolumeOff : icons.Volume} />} onClick={() => onMusicAction('mute')} />
+      <IconButton variant={musicPlayer.muted ? 'secondary' : 'ghost'} label="Mute Windows system audio" isDisabled={typeof musicPlayer.muted !== 'boolean'} aria-pressed={musicPlayer.muted ?? undefined} icon={<Icon icon={musicPlayer.muted ? icons.VolumeOff : icons.Volume} />} onClick={() => onMusicAction('mute')} />
       <StackItem size="fill" />
       {!fullView ? <Button label={musicConfigured ? 'Open player' : 'Connect'} variant="ghost" size="sm" onClick={onOpenMusic} /> : null}
       {!musicPlayer.available && onOpenMusicExternally ? <Button label={`Open ${musicProvider.name} externally`} size="sm" icon={<Icon icon={icons.ExternalLink} />} onClick={onOpenMusicExternally} /> : null}

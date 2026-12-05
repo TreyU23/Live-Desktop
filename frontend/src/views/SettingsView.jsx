@@ -62,7 +62,7 @@ function ApiKeyRow({ provider, configured, profileKey, active, onSave, onDelete 
   </SettingRow>;
 }
 
-export function SettingsView({ activeProfile, onManageProfiles, onOpenApprovals, onRestart, onShutdown, lifecycleBusy, phone, onOpenPhone, headerActions, appearance, onAppearanceChange, accentId, onAccentChange, calendar, onConnectCalendar, onDisconnectCalendar, musicProviderId, musicConnection, musicPlayer, onMusicProviderChange, onSaveMusic, onDisconnectMusic, onRefreshMusic, onOpenMusic, assistantSettings, onAssistantProviderChange, onSaveApiKey, onDeleteApiKey }) {
+export function SettingsView({ activeProfile, onManageProfiles, onOpenApprovals, onRestart, onShutdown, lifecycleBusy, phone, onOpenPhone, headerActions, appearance, onAppearanceChange, accentId, onAccentChange, calendar, onConnectCalendar, onDisconnectCalendar, musicProviderId, musicConnection, musicPlayer, onMusicProviderChange, onSaveMusic, onDisconnectMusic, onRefreshMusic, onOpenMusic, assistantSettings, onDeleteRecovery, onAssistantProviderChange, onSaveApiKey, onDeleteApiKey }) {
   const isWide = useMediaQuery('(min-width: 1024px)');
   const musicProvider = MUSIC_PROVIDERS[musicProviderId];
   const [musicUrl, setMusicUrl] = useState(musicConnection.sourceUrl || '');
@@ -97,14 +97,21 @@ export function SettingsView({ activeProfile, onManageProfiles, onOpenApprovals,
     finally { setCalendarBusy(false); }
   };
   const activeProvider = assistantProvider(assistantSettings.provider);
+  const keptFiles = assistantSettings.stateRecovery?.files || [];
   const jumpTo = id => document.getElementById(id)?.scrollIntoView({ block: 'start' });
 
   const sections = <VStack gap={8} maxWidth={720}>
     <SettingSection id="settings-profile" title="Profile">
-      <SettingRow isLast title={activeProfile.name} description="Profiles keep settings, conversations and connections separate on this PC. They are not sign-ins.">
+      <SettingRow isLast={!keptFiles.length} title={activeProfile.name} description="Profiles keep settings, conversations and connections separate on this PC. They are not sign-ins.">
         <Avatar src={activeProfile.avatar} name={activeProfile.name} size="sm" tooltip={false} />
         <Button label="Manage profiles…" onClick={onManageProfiles} />
       </SettingRow>
+      {keptFiles.length ? <SettingRow isLast title="Kept state files"
+        description="Copies kept after recovery may still contain deleted conversations, memories or approvals. Delete a copy only if you no longer need it."
+        details={<VStack gap={2}>{keptFiles.map(name => <HStack key={name} gap={2} wrap="wrap" vAlign="center">
+          <Text type="supporting">{name}</Text>
+          <Button size="sm" label="Delete…" variant="destructive" aria-label={`Delete kept state file ${name}`} onClick={() => onDeleteRecovery(name)} />
+        </HStack>)}</VStack>} /> : null}
     </SettingSection>
 
     <SettingSection id="settings-appearance" title="Appearance">

@@ -7,6 +7,7 @@ import com.localassistant.os.profile.ProfileContext;
 import com.localassistant.os.profile.ProfileLifecycle;
 import com.localassistant.os.service.DashboardContextService;
 import com.openai.client.OpenAIClient;
+import com.openai.core.ObjectMappers;
 import com.openai.core.RequestOptions;
 import com.openai.errors.OpenAIIoException;
 import com.openai.errors.OpenAIServiceException;
@@ -20,6 +21,9 @@ import com.openai.models.responses.ResponseInputItem;
 import com.openai.models.responses.ResponseOutputItem;
 import com.openai.models.responses.ResponseStatus;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,8 +55,8 @@ public class OpenAiAgent {
 
     /**
      * One model call. Each attempt may use all the time left, and only a failure that happened quickly
-     * (connection error, retryable status) is retried; a client-side timeout is not, because the
-     * abandoned call may still be generated and billed (issue #49).
+     * (connection error, retryable status) is retried. A timeout without proof that it occurred
+     * during TCP connect is not retried, since the abandoned call may still be billed (issues #49 and #67).
      */
     private Response create(OpenAIClient client, ResponseCreateParams params, long deadline) {
         for (int attempt = 1; ; attempt++) {
@@ -78,9 +82,19 @@ public class OpenAiAgent {
             return AssistantAgent.RETRYABLE_STATUS.contains(service.statusCode());
         }
         if (!(error instanceof OpenAIIoException)) return false;
-        // A timeout surfaces as an I/O error; it is not retried (see create).
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof java.io.InterruptedIOException) return false;
+        for (Throwable cause = error.getCause(); cause != null; cause = cause.getCause()) {
+            // OkHttp and the SDK expose both connect and read timeouts as SocketTimeoutException.
+            // Retry only when the original timeout occurred inside Socket.connect; an ambiguous
+            // interruption, read, write, TLS handshake or whole-call timeout must not be retried.
+            if (cause instanceof SocketTimeoutException) {
+                for (StackTraceElement frame : cause.getStackTrace()) {
+                    if (frame.getClassName().equals(Socket.class.getName()) && frame.getMethodName().equals("connect")) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (cause instanceof InterruptedIOException) return false;
         }
         return true;
     }
@@ -133,15 +147,14 @@ public class OpenAiAgent {
                     return text.isBlank() ? "I could not produce a text response." : text;
                 }
 
-                // Send the reasoning back with the calls it led to, in the order the model produced them.
-                for (ResponseOutputItem item : response.output()) {
-                    if (item.isReasoning()) {
-                        inputs.add(ResponseInputItem.ofReasoning(item.asReasoning()));
-                        continue;
-                    }
+                // Replay the entire response in its original order before adding any local tool results.
+                List<ResponseOutputItem> modelOutput = response.output();
+                for (ResponseOutputItem item : modelOutput) {
+                    inputs.add(replayItem(item));
+                }
+                for (ResponseOutputItem item : modelOutput) {
                     if (!item.isFunctionCall()) continue;
                     ResponseFunctionToolCall call = item.asFunctionCall();
-                    inputs.add(ResponseInputItem.ofFunctionCall(call));
                     Object output;
                     try {
                         output = tools.run(call.name(), call.arguments());
@@ -157,5 +170,13 @@ public class OpenAiAgent {
             }
             throw new IllegalStateException("The assistant exceeded the tool-call limit for one request.");
         }
+    }
+
+    private static ResponseInputItem replayItem(ResponseOutputItem item) {
+        if (item.isMessage()) return ResponseInputItem.ofResponseOutputMessage(item.asMessage());
+        if (item.isReasoning()) return ResponseInputItem.ofReasoning(item.asReasoning());
+        if (item.isFunctionCall()) return ResponseInputItem.ofFunctionCall(item.asFunctionCall());
+        // The SDK's input union also preserves raw JSON for response variants it does not recognize.
+        return ObjectMappers.jsonMapper().convertValue(item, ResponseInputItem.class);
     }
 }

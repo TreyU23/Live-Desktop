@@ -37,6 +37,6 @@ Show PC state first; make action scope/availability explicit; preserve current f
 ## Open Decisions
 
 - One-shot approvals: the backend treats every approval as a reusable scope (`ActionService.hasPreviousApproval`). The approval dialog and the Approvals table therefore offer **Allow** with an explicit “also allows matching requests later” notice, not the reference's *Allow Once* switch. Adding one-shot approval is a backend policy change to decide separately.
-- Approvals carry no conversation id, so the dialog opens for requests that appear while Conversations is open rather than for “this conversation”.
+- New assistant approvals are saved with their originating chat turn. The dialog still reviews the profile queue and shows the original request when it is available.
 
 [Validation](docs/VALIDATION.md) records automated/manual boundaries. Local implementation does not authorize publication.

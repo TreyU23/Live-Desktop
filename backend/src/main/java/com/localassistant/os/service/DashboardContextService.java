@@ -30,12 +30,18 @@ public class DashboardContextService {
     private static final Pattern kCalendarTerms = terms("calendar", "schedule", "event", "meeting", "appointment", "agenda",
             "what's on today", "whats on today");
     private static final Pattern kMusicTerms = terms("music", "song", "artist", "album", "playlist", "now playing", "what's playing",
-            "whats playing", "current track", "this track");
+            "whats playing", "current track", "this track", "next track", "track is playing",
+            "what track is on", "which track is on", "what track is this", "what track this is",
+            "currently playing", "what is playing");
+    // Short playback commands are useful on their own, but "pause the build", "skip the meeting"
+    // and "playing basketball" must not attach unrelated media data to a prompt.
+    private static final Pattern kPlaybackCommand = Pattern.compile(
+            "\\s*+(?:please\\s+)?(?:pause|skip)(?:\\s+(?:it|this|that))?(?:,?\\s+please)?[.!?]*+\\s*+");
     private static final Pattern kRuntimeTerms = terms("backend", "frontend", "localhost", "local host", "server", "restart", "shutdown",
             "offline", "online");
     private static final Pattern kApprovalTerms = terms("approval", "pending action", "action queue", "queued action");
     private static final Pattern kSummaryTerms = terms("memories", "conversation count");
-    private static final Pattern kBatteryTerms = terms("battery");
+    private static final Pattern kBatteryTerms = terms("battery", "batteries");
 
     private final SystemService system;
     private final RuntimeService runtime;
@@ -81,7 +87,7 @@ public class DashboardContextService {
     }
 
     List<String> topicsForPrompt(String prompt) {
-        String normalized = prompt == null ? "" : prompt.toLowerCase(Locale.ROOT);
+        String normalized = prompt == null ? "" : prompt.toLowerCase(Locale.ROOT).replace('’', '\'');
         LinkedHashSet<String> topics = new LinkedHashSet<>();
         if (containsAny(normalized, kOverviewTerms)) {
             topics.addAll(List.of("summary", "system", "apps", "phone", "calendar", "music", "runtime", "approvals"));
@@ -91,7 +97,7 @@ public class DashboardContextService {
         if (containsAny(normalized, kAppsTerms)) topics.add("apps");
         if (containsAny(normalized, kPhoneTerms)) topics.add("phone");
         if (containsAny(normalized, kCalendarTerms)) topics.add("calendar");
-        if (containsAny(normalized, kMusicTerms)) topics.add("music");
+        if (containsAny(normalized, kMusicTerms) || kPlaybackCommand.matcher(normalized).matches()) topics.add("music");
         if (containsAny(normalized, kRuntimeTerms)) topics.add("runtime");
         if (containsAny(normalized, kApprovalTerms)) topics.add("approvals");
         if (containsAny(normalized, kSummaryTerms)) topics.add("summary");

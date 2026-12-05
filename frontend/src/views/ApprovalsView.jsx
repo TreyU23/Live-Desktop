@@ -45,6 +45,7 @@ function ActionDetails({ action }) {
       <MetadataListItem label="Operation">{details.operation}</MetadataListItem>
       <MetadataListItem label="Target"><Text type="code">{details.target || 'Not supplied'}</Text></MetadataListItem>
       <MetadataListItem label="Reusable approval scope">{details.scope}</MetadataListItem>
+      {action.origin ? <MetadataListItem label="You asked">{action.originatingMessage ?? "Original message unavailable."}</MetadataListItem> : null}
       <MetadataListItem label="Requested">{action.createdAt ? new Date(action.createdAt).toLocaleString() : 'Time not recorded'}{action.updatedAt ? ` · Updated ${new Date(action.updatedAt).toLocaleString()}` : ''}</MetadataListItem>
     </MetadataList>
     {details.content != null ? <VStack as="section" gap={2} aria-label="Action content">
@@ -85,7 +86,10 @@ export function ApprovalsView({ actions, onApprove, onReject, headerActions }) {
   });
 
   const columns = [
-    { key: 'reason', header: 'Action', width: '28%', renderCell: action => <Text weight="medium">{action.reason}</Text> },
+    { key: 'reason', header: 'Action', width: '28%', renderCell: action => <VStack gap={1}>
+      <Text weight="medium">{action.reason}</Text>
+      {action.origin ? <Text type="supporting">{action.originatingMessage ? `You asked: ${action.originatingMessage}` : 'Original message unavailable.'}</Text> : null}
+    </VStack> },
     { key: 'how', header: 'How', width: '26%', renderCell: action => actionDetails(action).how },
     { key: 'createdAt', header: 'Requested', width: '14%', renderCell: requestedAt },
     { key: 'status', header: 'State', width: '12%', renderCell: action => <ActionState status={action.status} override={submitting === action.id ? 'Submitting…' : undefined} /> },

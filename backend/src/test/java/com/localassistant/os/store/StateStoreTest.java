@@ -247,6 +247,33 @@ class StateStoreTest {
         assertThat(directory.resolve("assistant-state.json.tmp")).doesNotExist();
     }
 
+    @Test void aMissingOrNonPositiveVersionIsSetAside() throws Exception {
+        for (String original : java.util.List.of("{}", "{\"version\":0}", "{\"version\":-1}")) {
+            java.nio.file.Files.writeString(stateFile(), original);
+            var store = store();
+            assertThat(store.memories()).isEmpty();
+            assertThat(stateFile()).doesNotExist();
+            assertThat(store.recoveredFiles()).singleElement().satisfies(name -> {
+                assertThat(java.nio.file.Files.readString(directory.resolve(name))).isEqualTo(original);
+                java.nio.file.Files.delete(directory.resolve(name));
+            });
+        }
+    }
+
+    @Test void missingNestedCollectionsLoadAsEmpty() throws Exception {
+        java.nio.file.Files.writeString(stateFile(), """
+                {"version":1,
+                 "conversations":[{"id":"x","title":"kept","messages":null,"createdAt":"t","updatedAt":"t"}],
+                 "actions":[{"id":"a","kind":"remember","status":"rejected","arguments":null}]}
+                """);
+        var store = store();
+        assertThat(store.conversation("x").orElseThrow().messages()).isEmpty();
+        assertThat(store.conversationSummaries().getFirst()).containsEntry("messageCount", 0);
+        assertThat(store.actions().getFirst().arguments()).isEmpty();
+        assertThat(store.recoveredFiles()).isEmpty();
+        assertThat(stateFile()).exists();
+    }
+
     // The UI is told about set-aside files from their names alone (issue #50).
     @Test void setAsideFilesAreReportedNewestFirstAndOnlyByExactName() throws Exception {
         var store = store();
@@ -271,16 +298,50 @@ class StateStoreTest {
                 "assistant-state.json.corrupt-20260601T000000000Z");
     }
 
+    @Test void deletingAKeptFileLeavesCurrentDataAndOtherProfilesUntouched() throws Exception {
+        String name = "assistant-state.json.corrupt-20261127T204512345Z";
+        String older = "assistant-state.json.corrupt-20261015T120000000Z";
+        var store = store();
+        store.addMemory("keep the current state", "fact");
+        Path current = java.nio.file.Files.writeString(directory.resolve(name), "{}");
+        Path previous = java.nio.file.Files.writeString(directory.resolve(older), "{}");
+        Path second = java.nio.file.Files.createDirectories(directory.resolve("profiles").resolve(SECOND));
+        Path other = java.nio.file.Files.writeString(second.resolve(name), "{}");
+        assertThatThrownBy(() -> store.deleteRecoveredFile("assistant-state.json"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(store.deleteRecoveredFile(name)).isTrue();
+        assertThat(store.deleteRecoveredFile(name)).isFalse();
+        assertThat(store.recoveredFiles()).containsExactly(older);
+        assertThat(current).doesNotExist();
+        assertThat(previous).exists();
+        assertThat(other).exists();
+        assertThat(stateFile()).exists();
+        assertThat(store.memories()).singleElement().satisfies(memory ->
+                assertThat(memory.content()).isEqualTo("keep the current state"));
+    }
+
     @Test void aDamagedFileShowsUpAsARecoveryAndAProfileWithoutAFolderReportsNone() throws Exception {
         java.nio.file.Files.writeString(stateFile(), "{\"version\":1,\"conversations\":[");
         var store = store();
-        store.memories();
 
+        // Settings can be the first profile request, before conversations or any other state read.
         assertThat(store.recoveredFiles()).singleElement().asString().startsWith("assistant-state.json.corrupt-");
+        assertThat(stateFile()).doesNotExist();
+        assertThat(store.memories()).isEmpty();
         try {
             ProfileContext.set(SECOND);
             assertThat(store.recoveredFiles()).isEmpty();
             assertThat(directory.resolve("profiles")).doesNotExist();
         } finally { ProfileContext.clear(); }
     }
+
+    @Test void recoveryListingKeepsNewerFormatUntouchedAndAvailableSettings() throws Exception {
+        String future = "{\"version\":2,\"conversations\":{\"byId\":{}}}";
+        java.nio.file.Files.writeString(stateFile(), future);
+        var store = store();
+        assertThat(store.recoveredFiles()).isEmpty();
+        assertThat(java.nio.file.Files.readString(stateFile())).isEqualTo(future);
+        assertThatThrownBy(store::memories).hasMessage("Unsupported assistant state file version.");
+    }
+
 }

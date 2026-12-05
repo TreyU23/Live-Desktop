@@ -69,9 +69,11 @@ try {
     const accessibleName = new RegExp(`^${name}( \\d+ pending)?$`);
     let scope = nav;
     const toggle = page.getByRole('button', { name: 'Open navigation' });
-    await page.waitForTimeout(150); // AppShell settles its breakpoint after a resize.
-    await nav.or(toggle).first().waitFor();
-    if (!await nav.isVisible()) {
+    // The control for the old viewport can still be visible while AppShell re-renders.
+    // Wait for the control matching the requested viewport, not whichever happens to appear first.
+    const wide = page.viewportSize().width >= 768;
+    await (wide ? nav : toggle).waitFor({ state: 'visible' });
+    if (!wide) {
       await toggle.click();
       scope = page.getByRole('dialog', { name: 'Navigation' });
     }
@@ -85,7 +87,6 @@ try {
   };
   for (const [width, height] of [[1920,1080], [1440,900], [1280,720], [768,1024], [390,844], [320,740]]) {
     await page.setViewportSize({ width, height });
-    await page.waitForTimeout(150); // AppShell re-measures its breakpoint after a resize.
     for (const [name, id] of [['Overview','home'], ['System Info','system'], ['Music','music'], ['Approvals','approvals'], ['Memories','memories'], ['Conversations','conversations'], ['Settings','settings']]) {
       console.log(`Checking ${id} at ${width}x${height}`);
       await navigate(name);

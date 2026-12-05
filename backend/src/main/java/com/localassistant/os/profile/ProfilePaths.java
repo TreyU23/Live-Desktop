@@ -3,6 +3,7 @@ package com.localassistant.os.profile;
 import com.localassistant.os.config.AssistantProperties;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import org.springframework.stereotype.Component;
 
@@ -35,6 +36,18 @@ public class ProfilePaths {
      */
     public boolean currentExists() {
         return currentIsDefault() || Files.isDirectory(currentDirectory());
+    }
+
+    /** Returns the recovery directory if it exists and its profile path has not been redirected. */
+    public Path currentRecoveryDirectory() throws IOException {
+        try {
+            Path root = dataRoot.toRealPath();
+            Path directory = currentDirectory().toRealPath();
+            Path expected = root.resolve(dataRoot.relativize(currentDirectory()));
+            return directory.equals(expected) && Files.isDirectory(directory) ? directory : null;
+        } catch (NoSuchFileException missing) {
+            return null;
+        }
     }
 
     /** Creates the current profile's folder on its first write, refusing a new one past {@link #MAX_PROFILES}. */

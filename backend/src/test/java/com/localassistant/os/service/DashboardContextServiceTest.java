@@ -35,6 +35,23 @@ class DashboardContextServiceTest {
     }
 
     @Test
+    void recognizesNaturalPlaybackRequestsWithoutAttachingUnrelatedMedia() {
+        DashboardContextService service = serviceWith(mock(WindowsMediaSessionService.class));
+
+        for (String prompt : List.of("Skip this", "Pause it, please",
+                "What track is on?", "Pause it and tell me what track this is", "What’s playing?", "What is playing?")) {
+            assertThat(service.topicsForPrompt(prompt)).as(prompt).containsExactly("music");
+        }
+        for (String prompt : List.of("Pause the build", "Skip that paragraph", "I’m playing basketball",
+                "Keep track of this", "What’s the best way to track time?", "What track will we run on?")) {
+            assertThat(service.topicsForPrompt(prompt)).as(prompt).isEmpty();
+        }
+
+        assertThat(service.topicsForPrompt("How are the batteries?")).containsExactly("system");
+        assertThat(service.topicsForPrompt("How are the phone batteries?")).containsExactly("phone");
+    }
+
+    @Test
     void broadDashboardRequestUsesBoundedKnownTopics() {
         DashboardContextService service = serviceWith(mock(WindowsMediaSessionService.class));
 

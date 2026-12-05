@@ -128,7 +128,7 @@ const EMPTY_MUSIC_PLAYER = {
   elapsed: 0,
   duration: 0,
   shuffled: false,
-  muted: false,
+  muted: null,
   detail: "Start playback once, then Live Desktop can control it through Windows.",
 };
 
@@ -182,7 +182,6 @@ function readProfiles() {
     const saved = JSON.parse(window.localStorage.getItem(PROFILES_KEY));
     if (Array.isArray(saved) && saved.length) return saved;
   } catch { /* Use the local default profile. */ }
-  storeItem(window.localStorage, PROFILES_KEY, JSON.stringify([DEFAULT_PROFILE]));
   return [DEFAULT_PROFILE];
 }
 
@@ -348,6 +347,7 @@ export function App() {
   const [profileId] = useState(tabProfileId);
   const [activeView, setActiveView] = useState("home");
   const sendPending = useRef(false);
+  const createProfilePending = useRef(false);
   const controlPending = useRef(false);
   const [profileDelete, setProfileDelete] = useState(null);
   const [profileDeleting, setProfileDeleting] = useState(false);
@@ -377,7 +377,9 @@ export function App() {
   const [actions, setActions] = useState([]);
   const [memories, setMemories] = useState([]);
   const [conversations, setConversations] = useState([]);
+  const [conversationTarget, setConversationTarget] = useState(null);
   const [selectedConversation, setSelectedConversation] = useState(null);
+  const conversationUnavailable = Boolean(conversationTarget && selectedConversation?.id !== conversationTarget.id);
   const [pendingControl, setPendingControl] = useState(null);
   const [phoneRefreshing, setPhoneRefreshing] = useState(false);
   const [calendarRefreshing, setCalendarRefreshing] = useState(false);
@@ -406,6 +408,8 @@ export function App() {
   const musicConnection = musicIntegration.connections[musicProviderId];
   const [musicPlayer, setMusicPlayer] = useState(() => emptyMusicPlayerFor(musicProviderId));
   const [assistantSettings, setAssistantSettings] = useState(kEmptyAssistantSettings);
+  const [recoveryDelete, setRecoveryDelete] = useState(null);
+  const [recoveryDeleting, setRecoveryDeleting] = useState(false);
   const [dismissedRecovery, setDismissedRecovery] = useState(() => {
     try { return window.localStorage.getItem(profileStorageKey(STATE_RECOVERY_KEY, profileId)) || ""; } catch { return ""; }
   });
@@ -439,14 +443,67 @@ export function App() {
     savePreference(profileStorageKey(MUSIC_CONNECTION_KEY, profileId), JSON.stringify(musicIntegration));
   }, [musicIntegration, profileId, savePreference]);
 
-  // Save first and only then show the change, so a full localStorage can't leave unsaved state on screen (issue #29).
-  const updateProfiles = (nextProfiles) => {
-    if (!storeItem(window.localStorage, PROFILES_KEY, JSON.stringify(nextProfiles))) {
-      notify("Profile changes couldn't be saved because this browser's storage for Live Desktop is full.", "error");
+  // Listen only for list changes. Other tabs switching profiles must not change this tab's identity.
+  useEffect(() => {
+    const syncProfiles = () => {
+      const latest = readProfiles();
+      if (!latest.some((profile) => profile.id === profileId)) {
+        // The profile in this tab was removed elsewhere. Stop scoped reads before reopening.
+        scheduler.current?.stop();
+        window.location.reload();
+        return;
+      }
+      setProfiles(latest);
+    };
+    const onStorage = (event) => {
+      if (event.storageArea === window.localStorage && (event.key === PROFILES_KEY || event.key === null)) syncProfiles();
+    };
+    window.addEventListener("storage", onStorage);
+    syncProfiles();
+    return () => window.removeEventListener("storage", onStorage);
+  }, [profileId]);
+
+  // Read, apply and save under one same-origin lock so another tab cannot overwrite the result.
+  // Without Web Locks, still apply to the freshest list instead of using a render's stale snapshot.
+  const updateProfiles = async (applyChange) => {
+    const mutate = () => {
+      const latest = readProfiles();
+      const next = applyChange(latest);
+      if (!next) {
+        notify("This profile no longer exists.", "error");
+        return false;
+      }
+      if (!storeItem(window.localStorage, PROFILES_KEY, JSON.stringify(next))) {
+        notify("Profile changes couldn't be saved because this browser's storage for Live Desktop is full.", "error");
+        return false;
+      }
+      setProfiles(next);
+      return true;
+    };
+    try {
+      return navigator.locks ? await navigator.locks.request(PROFILES_KEY, mutate) : mutate();
+    } catch {
+      notify("Profile changes couldn't be saved in this browser.", "error");
       return false;
     }
-    setProfiles(nextProfiles);
-    return true;
+  };
+
+  const editProfile = (id, changes) => updateProfiles((latest) =>
+    latest.some((profile) => profile.id === id)
+      ? latest.map((profile) => profile.id === id ? { ...profile, ...changes } : profile)
+      : null);
+
+  const createProfile = async () => {
+    if (createProfilePending.current) return;
+    createProfilePending.current = true;
+    try {
+      const id = crypto.randomUUID().replaceAll("-", "_");
+      if (await updateProfiles((latest) => [...latest, {
+        ...DEFAULT_PROFILE, id, name: `Profile ${latest.length + 1}`,
+      }])) switchProfile(id);
+    } finally {
+      createProfilePending.current = false;
+    }
   };
 
   const switchProfile = (nextId) => {
@@ -460,14 +517,13 @@ export function App() {
   };
 
   const deleteProfile = async (id) => {
-    if (id === "default" || profiles.length === 1) return;
+    if (id === "default") return;
     try {
       await api("/api/profile/data", { method: "DELETE", profileId: id });
       for (const base of [MUSIC_CONNECTION_KEY, THEME_KEY, ACCENT_COLOR_KEY, TRANSPARENCY_KEY, STATE_RECOVERY_KEY]) removeStoredItem(window.localStorage, profileStorageKey(base, id));
-      const next = profiles.filter((profile) => profile.id !== id);
       // The profile's data is already gone. If the list can't be saved it would keep showing a profile
       // with no data, so stop and say so; deleting it again is safe (the backend ignores missing data).
-      if (!updateProfiles(next)) {
+      if (!await updateProfiles((latest) => latest.filter((profile) => profile.id !== id))) {
         notify("The profile's data was deleted, but the profile list could not be updated. Free browser storage and delete it again.", "error");
         return;
       }
@@ -491,8 +547,8 @@ export function App() {
   const refreshPhone = useCallback(async (announce = false) => {
     setPhoneRefreshing(true);
     try {
-      await scheduler.current?.refresh("phone", announce ? `/api/integrations/phone-link?refresh=${Date.now()}` : undefined);
-      if (announce) notify("Phone Link information refreshed.", "success");
+      const latest = await scheduler.current?.refresh("phone", announce ? "/api/integrations/phone-link?refresh=1" : undefined, { fresh: announce });
+      if (announce && latest != null) notify("Phone Link information refreshed.", "success");
     } catch (error) {
       if (announce) notify(error.message, "error");
     } finally {
@@ -507,10 +563,10 @@ export function App() {
     calendarDate.current = date;
     setCalendarRefreshing(true);
     try {
-      await scheduler.current?.refresh("calendar", `/api/integrations/icloud-calendar?date=${date}${announce ? `&refresh=${Date.now()}` : ""}`);
-      if (announce) notify("iCloud Calendar refreshed.", "success");
+      const latest = await scheduler.current?.refresh("calendar", `/api/integrations/icloud-calendar?date=${date}${announce ? "&refresh=1" : ""}`, { fresh: announce });
+      if (announce && latest != null && selection === calendarSelection.current) notify("iCloud Calendar refreshed.", "success");
     } catch (error) {
-      if (announce) notify(error.message, "error");
+      if (announce && selection === calendarSelection.current) notify(error.message, "error");
     } finally {
       if (selection === calendarSelection.current) setCalendarRefreshing(false);
     }
@@ -559,7 +615,12 @@ export function App() {
       calendar: { path: () => `/api/integrations/icloud-calendar?date=${calendarDate.current}`, interval: 240000, apply: setCalendar, error: message => setCalendar(current => ({ ...current, status: "error", detail: message })) },
       settings: { path: "/api/profile/settings", apply: setAssistantSettings },
       conversation: { path: "/api/conversations", interval: 0, apply: setSelectedConversation },
-      media: { path: () => `/api/integrations/media-session?provider=${musicProviderRef.current}`, interval: 5000, apply: value => setMusicPlayer(current => ({ ...current, ...value })) },
+      media: {
+        path: () => `/api/integrations/media-session?provider=${musicProviderRef.current}`,
+        interval: 5000,
+        apply: value => setMusicPlayer(current => ({ ...current, ...value, muted: value.muted ?? null })),
+        error: () => setMusicPlayer(current => ({ ...current, muted: null })),
+      },
     };
     for (const [key, definition] of Object.entries(definitions)) resources.register(key, definition);
     const onVisibility = () => resources.visibilityChanged();
@@ -801,17 +862,15 @@ export function App() {
 
   const selectConversation = async (summary) => {
     const selection = ++conversationSelection.current;
-    await scheduler.current?.invalidate("conversation");
-    if (selection !== conversationSelection.current) return;
-    if (!summary) {
-      conversationPath.current = null;
-      setSelectedConversation(null);
-      return;
-    }
+    const path = summary ? `/api/conversations/${summary.id}` : null;
+    conversationPath.current = path;
+    setConversationTarget(summary);
     setSelectedConversation(null);
-    conversationPath.current = `/api/conversations/${summary.id}`;
+    clearResourceStatus("conversation");
+    await scheduler.current?.invalidate("conversation");
+    if (selection !== conversationSelection.current || !path) return;
     try {
-      await scheduler.current?.refresh("conversation", conversationPath.current);
+      await scheduler.current?.refresh("conversation", path);
     } catch (error) {
       if (selection !== conversationSelection.current) return;
       if (error.status === 404) { dropMissingConversation(); return; }
@@ -824,6 +883,7 @@ export function App() {
   const dropMissingConversation = () => {
     conversationSelection.current += 1;
     conversationPath.current = null;
+    setConversationTarget(null);
     scheduler.current?.forget("conversation");
     setSelectedConversation(null);
     clearResourceStatus("conversation");
@@ -840,6 +900,7 @@ export function App() {
       await api(`/api/conversations/${id}`, { method: "DELETE" });
       scheduler.current?.forget("conversation");
       conversationPath.current = null;
+      setConversationTarget(null);
       setSelectedConversation(null);
       notify("Conversation deleted.", "success");
       await scheduler.current?.refresh("conversations").catch(() => {});
@@ -852,7 +913,11 @@ export function App() {
   };
 
   const sendMessage = async (message, conversationId = selectedConversation?.id) => {
-    if (sendPending.current) return false;
+    // The path is set synchronously when a thread is chosen, before React renders.
+    // Do not let a stale composer treat an unresolved selection as a new conversation.
+    const loadedPath = selectedConversation ? `/api/conversations/${selectedConversation.id}` : null;
+    if (sendPending.current || loadedPath !== conversationPath.current
+      || (conversationId ?? null) !== (selectedConversation?.id ?? null)) return false;
     sendPending.current = true;
     setAssistantBusy(true);
     try {
@@ -899,7 +964,7 @@ export function App() {
 
   const controlMusic = async (action) => {
     try {
-      if (!musicPlayer.available) {
+      if (action !== "mute" && !musicPlayer.available) {
         setActiveView("music");
         notify(`Start a track in the ${musicProvider.shortName} player once, then these controls will follow it through Windows.`, "neutral");
         return;
@@ -909,9 +974,14 @@ export function App() {
       if (musicProviderRef.current !== musicProviderId) return;
       await scheduler.current?.invalidate("media");
       if (musicProviderRef.current !== musicProviderId) return;
-      setMusicPlayer((current) => ({ ...current, ...updated, muted: action === "mute" ? !current.muted : current.muted }));
-      if (updated.actionSucceeded === false) notify("That media session did not accept the command.", "error");
+      setMusicPlayer((current) => ({ ...current, ...updated, muted: action === "mute" ? updated.muted ?? null : current.muted }));
+      if (updated.actionSucceeded === false) {
+        notify(action === "mute" ? "Windows could not change or confirm system audio mute." : "That media session did not accept the command.", "error");
+      }
     } catch (error) {
+      if (action === "mute" && musicProviderRef.current === musicProviderId) {
+        setMusicPlayer(current => ({ ...current, muted: null }));
+      }
       notify(error.message || "Windows could not complete that media action.", "error");
     }
   };
@@ -978,10 +1048,12 @@ export function App() {
   const retry = async key => {
     // Only the open thread can be reloaded; with none open there is nothing to refresh (issue #36).
     if (key === "conversation" && !conversationPath.current) { clearResourceStatus(key); return; }
+    const selection = conversationSelection.current;
     resourceStates.current[key] = { ...resourceStates.current[key], manual: true, loading: true };
     setResourceStatus(current => ({ ...current, [key]: { ...resourceStates.current[key], loading: true } }));
     try { await scheduler.current?.refresh(key, key === "conversation" ? conversationPath.current : undefined); }
     catch (error) {
+      if (key === "conversation" && selection !== conversationSelection.current) return;
       if (key === "conversation" && error.status === 404) dropMissingConversation();
       else notify(error.message, 'error');
     }
@@ -1008,6 +1080,34 @@ export function App() {
     setDismissedRecovery(recoveredFile);
     savePreference(profileStorageKey(STATE_RECOVERY_KEY, profileId), recoveredFile);
   };
+  const deleteRecovery = async () => {
+    if (!recoveryDelete || recoveryDeleting) return;
+    const name = recoveryDelete;
+    setRecoveryDeleting(true);
+    try {
+      await scheduler.current?.invalidate("settings");
+      try {
+        await api(`/api/profile/state-recovery/${encodeURIComponent(name)}`, { method: "DELETE" });
+        notify("Kept state file deleted.", "success");
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        notify("That kept state file is already missing.", "neutral");
+      }
+      await scheduler.current?.invalidate("settings");
+      // Update immediately, then poll for older files outside the previous five reported names.
+      setAssistantSettings(current => ({
+        ...current, stateRecovery: { files: (current.stateRecovery?.files || []).filter(file => file !== name) },
+      }));
+      setRecoveryDelete(null);
+      scheduler.current?.refresh("settings").catch(() => {});
+    } catch (error) {
+      notify(error.message, "error");
+      setRecoveryDelete(null);
+      scheduler.current?.refresh("settings").catch(() => {});
+    } finally {
+      setRecoveryDeleting(false);
+    }
+  };
   const hostName = system.host?.name && system.host.name !== FALLBACK_SYSTEM.host.name ? system.host.name : "This PC";
   return (
     <Theme theme={themes[accent.theme] || themes[defaultThemeSlug]} mode={appearance}>
@@ -1019,6 +1119,7 @@ export function App() {
       {recoveredFile && recoveredFile !== dismissedRecovery ? <Banner key={recoveredFile} status="warning" isDismissable
         dismissLabel="Dismiss data recovery notice" onDismiss={dismissRecovery}
         title="Some saved data could not be read"
+        endContent={<Button size="sm" label="Delete kept file…" variant="destructive" onClick={() => setRecoveryDelete(recoveredFile)} />}
         description={`This profile's saved conversations, memories and approvals could not be read, so Live Desktop started it empty. The unreadable file was kept as ${recoveredFile} in this profile's data folder.`} /> : null}
       {failedResources.length ? <Banner status="warning" title="Some resources could not refresh" description="Last available data is retained."
         endContent={<HStack gap={2} wrap="wrap">{failedResources.map(([key]) => <Button key={key} size="sm" label={`Refresh ${key}`} isDisabled={resourceStatus[key].loading} onClick={() => retry(key)} />)}</HStack>} /> : null}
@@ -1026,7 +1127,7 @@ export function App() {
           size to its content, so the Music frame sits right under the Music view. */}
       <VStack gap={0}>
         {activeView === "home" ? <HomeView system={system} systemSeries={systemSeries} health={health} controls={controls} pendingControl={pendingControl} onControl={queueControl} pendingCount={pendingCount} navigate={setActiveView} apps={apps} headerActions={headerActions}
-          states={resourceStates.current} retry={retry} onSubmit={sendMessage} busy={assistantBusy}
+          states={resourceStates.current} retry={retry} onSubmit={sendMessage} busy={assistantBusy || conversationUnavailable}
           calendarProps={{ calendar, calendarRefreshing, onCalendarDateChange: date => refreshCalendar(date, false), onRefreshCalendar: date => refreshCalendar(date, true), onOpenCalendarSettings: () => setActiveView('settings'), onOpenCalendarExternally: openCalendarExternally }}
           phoneProps={{ phone, onOpen: openPhone, onRefresh: () => refreshPhone(true), onCopy: copyPhoneName, busy: pendingControl === 'phone', refreshing: phoneRefreshing }}
           mediaProps={{ musicProvider, musicPlayer, musicConfigured: Boolean(musicConnection.embedUrl), onOpenMusic: () => setActiveView('music'), onMusicAction: controlMusic, onOpenMusicExternally: openMusicExternally }} /> : null}
@@ -1035,21 +1136,25 @@ export function App() {
 
         {activeView === "approvals" ? boundary("actions", "Approvals", <ApprovalsView actions={actions} onApprove={(id) => updateAction(id, "approve")} onReject={(id) => updateAction(id, "reject")} headerActions={headerActions} />) : null}
         {activeView === "memories" ? boundary("memories", "Memories", <MemoriesView memories={memories} onCreate={createMemory} onDelete={deleteMemory} headerActions={headerActions} />) : null}
-        {activeView === "conversations" ? <ConversationsView conversations={conversations} selected={selectedConversation} onSelect={selectConversation} onSend={sendMessage} onDelete={deleteConversation} busy={assistantBusy} profileName={activeProfile.name} configured={health.configured} providerName={assistantProvider(health.provider).name} actions={actions} onApprove={(id) => updateAction(id, "approve")} onReject={(id) => updateAction(id, "reject")} headerActions={headerActions} /> : null}
+        {activeView === "conversations" ? <ConversationsView conversations={conversations} selected={selectedConversation} target={conversationTarget} historyUnavailable={conversationUnavailable} historyFailed={Boolean(resourceStatus.conversation?.error)} onSelect={selectConversation} onSend={sendMessage} onDelete={deleteConversation} busy={assistantBusy} profileName={activeProfile.name} configured={health.configured} providerName={assistantProvider(health.provider).name} actions={actions} onApprove={(id) => updateAction(id, "approve")} onReject={(id) => updateAction(id, "reject")} headerActions={headerActions} /> : null}
         {activeView === "music" ? <MusicView musicProvider={musicProvider} musicProviderId={musicProviderId} onMusicProviderChange={switchMusicProvider} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicAction={controlMusic} onOpenMusicExternally={openMusicExternally} onOpenSettings={() => setActiveView("settings")} headerActions={headerActions} /> : null}
         {musicMounted && musicConnection.embedUrl ? <MusicFrame providerId={musicProviderId} provider={musicProvider} embedUrl={musicConnection.embedUrl} isActive={activeView === "music"} /> : null}
-        {activeView === "settings" ? <SettingsView activeProfile={activeProfile} onManageProfiles={() => setProfileMenuOpen(true)} onOpenApprovals={() => setActiveView("approvals")} onRestart={() => runLifecycle("restart")} onShutdown={() => setShutdownOpen(true)} lifecycleBusy={lifecycleState !== "idle"} phone={phone} onOpenPhone={openPhone} headerActions={headerActions} appearance={appearance} onAppearanceChange={setAppearance} accentId={accent.id} onAccentChange={setAccentId} calendar={calendar} onConnectCalendar={connectICloudCalendar} onDisconnectCalendar={disconnectICloudCalendar} musicProviderId={musicProviderId} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicProviderChange={switchMusicProvider} onSaveMusic={saveMusicConnection} onDisconnectMusic={disconnectMusic} onRefreshMusic={() => refreshMusicPlayer(true)} onOpenMusic={() => setActiveView("music")} assistantSettings={assistantSettings} onAssistantProviderChange={switchAssistantProvider} onSaveApiKey={saveApiKey} onDeleteApiKey={deleteApiKey} /> : null}
+        {activeView === "settings" ? <SettingsView activeProfile={activeProfile} onManageProfiles={() => setProfileMenuOpen(true)} onOpenApprovals={() => setActiveView("approvals")} onRestart={() => runLifecycle("restart")} onShutdown={() => setShutdownOpen(true)} lifecycleBusy={lifecycleState !== "idle"} phone={phone} onOpenPhone={openPhone} headerActions={headerActions} appearance={appearance} onAppearanceChange={setAppearance} accentId={accent.id} onAccentChange={setAccentId} calendar={calendar} onConnectCalendar={connectICloudCalendar} onDisconnectCalendar={disconnectICloudCalendar} musicProviderId={musicProviderId} musicConnection={musicConnection} musicPlayer={musicPlayer} onMusicProviderChange={switchMusicProvider} onSaveMusic={saveMusicConnection} onDisconnectMusic={disconnectMusic} onRefreshMusic={() => refreshMusicPlayer(true)} onOpenMusic={() => setActiveView("music")} assistantSettings={assistantSettings} onDeleteRecovery={setRecoveryDelete} onAssistantProviderChange={switchAssistantProvider} onSaveApiKey={saveApiKey} onDeleteApiKey={deleteApiKey} /> : null}
       </VStack>
     </AppShell>
-    <ProfileDialog isOpen={profileMenuOpen} onOpenChange={setProfileMenuOpen} profiles={profiles} activeProfile={activeProfile} onProfilesChange={updateProfiles} onSwitch={switchProfile}
+    <ProfileDialog isOpen={profileMenuOpen} onOpenChange={setProfileMenuOpen} profiles={profiles} activeProfile={activeProfile} onEdit={editProfile} onCreate={createProfile} onSwitch={switchProfile}
       onError={(message) => notify(message, "error")}
       onDelete={(id) => { setProfileMenuOpen(false); setProfileDelete(profiles.find(profile => profile.id === id)); }} />
     <AlertDialog isOpen={shutdownOpen} onOpenChange={setShutdownOpen} title="Stop Live Desktop?" actionLabel="Stop services"
       description="This stops Live Desktop's frontend and backend services. It does not shut down Windows. Run start.cmd from the application folder to start them again; this page cannot restart stopped services."
       onAction={() => { setShutdownOpen(false); runLifecycle("shutdown"); }} />
     <AlertDialog isOpen={Boolean(profileDelete)} onOpenChange={open => { if (!open && !profileDeleting) setProfileDelete(null); }} title={`Delete ${profileDelete?.name ?? "profile"}?`} actionLabel="Delete profile data" isActionLoading={profileDeleting}
-      description="This removes this profile's local conversations, memories, approvals, credentials and preferences. Other profiles are kept."
+      description="This removes this profile's local conversations, memories, approvals, kept state files, credentials and preferences. Other profiles are kept."
       onAction={async () => { setProfileDeleting(true); try { await deleteProfile(profileDelete.id); } finally { setProfileDeleting(false); setProfileDelete(null); } }} />
+    <AlertDialog isOpen={Boolean(recoveryDelete)} onOpenChange={open => { if (!open && !recoveryDeleting) setRecoveryDelete(null); }}
+      title="Delete this kept state file?" actionLabel="Delete kept file" isActionLoading={recoveryDeleting}
+      description={`This permanently deletes ${recoveryDelete ?? ""} for this profile, including any conversations, memories or approvals it still contains. It does not change current data. This cannot be undone.`}
+      onAction={deleteRecovery} />
     <ToastBridge toast={toast} />
     </ToastViewport>
     </Theme>

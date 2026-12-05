@@ -17,6 +17,7 @@ import com.localassistant.os.model.ConversationMessage;
 import com.localassistant.os.profile.ProfileLifecycle;
 import com.localassistant.os.service.DashboardContextService;
 import com.openai.client.OpenAIClient;
+import com.openai.core.ObjectMappers;
 import com.openai.core.RequestOptions;
 import com.openai.core.http.Headers;
 import com.openai.errors.BadRequestException;
@@ -33,6 +34,8 @@ import com.openai.models.responses.ResponseReasoningItem;
 import com.openai.models.responses.ResponseStatus;
 import com.openai.models.responses.ResponseCreateParams;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +45,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 class OpenAiAgentTest {
@@ -54,12 +59,14 @@ class OpenAiAgentTest {
         deleter.shutdownNow();
     }
 
-    @Test
-    void profileDeletedDuringACallThatRanPastTheDeadlineIsReportedAsADeletion() throws Exception {
-        // A deletion that lands while the call fails past the deadline used to come back as a timeout.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void profileDeletedDuringACallThatRanPastTheDeadlineIsReportedAsADeletion(boolean callSucceeded) throws Exception {
+        // Suspension.close throws either the primary error or a suppressed one, depending on the call.
         DashboardContextService dashboard = mock(DashboardContextService.class);
         when(dashboard.contextForPrompt(anyString())).thenReturn("");
         OpenAIClient client = mock(OpenAIClient.class, RETURNS_DEEP_STUBS);
+        Response response = emptyReply();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         when(client.responses().create(any(ResponseCreateParams.class), any(RequestOptions.class))).thenAnswer(call -> {
             deleter.submit(() -> {
@@ -67,6 +74,7 @@ class OpenAiAgentTest {
                 return null;
             }).get(5, TimeUnit.SECONDS);
             while (System.nanoTime() < deadline) Thread.sleep(5);
+            if (callSucceeded) return response;
             throw new IllegalStateException("request timed out");
         });
         ProfileClientPool pool = mock(ProfileClientPool.class);
@@ -135,6 +143,25 @@ class OpenAiAgentTest {
     }
 
     @Test
+    void aSocketConnectTimeoutIsRetriedButAnOverallTimeoutIsNot() throws Exception {
+        SocketTimeoutException connectTimeout = new SocketTimeoutException("timed out");
+        connectTimeout.setStackTrace(new StackTraceElement[] {
+                new StackTraceElement(Socket.class.getName(), "connect", "Socket.java", -1)
+        });
+        OpenAIClient client = clientAnswering(new OpenAIIoException("Request failed", connectTimeout), emptyReply());
+
+        assertThat(agentUsing(client).reply(CONVERSATION, "sk-test", System.nanoTime() + BUDGET)).isNotBlank();
+        verify(client.responses(), times(2)).create(any(ResponseCreateParams.class), any(RequestOptions.class));
+
+        InterruptedIOException overallTimeout = new InterruptedIOException("timeout");
+        overallTimeout.initCause(connectTimeout);
+        OpenAIClient timedOut = clientAnswering(new OpenAIIoException("Request failed", overallTimeout), emptyReply());
+        assertThatThrownBy(() -> agentUsing(timedOut).reply(CONVERSATION, "sk-test", System.nanoTime() + BUDGET))
+                .isInstanceOf(OpenAIIoException.class);
+        verify(timedOut.responses()).create(any(ResponseCreateParams.class), any(RequestOptions.class));
+    }
+
+    @Test
     void aTimedOutCallIsReportedNotSentAgain() {
         OpenAIClient client = clientAnswering(
                 new OpenAIIoException("timeout", new SocketTimeoutException("timeout")), emptyReply());
@@ -165,11 +192,12 @@ class OpenAiAgentTest {
     }
 
     private static ResponseOutputItem toolCallItem() {
-        ResponseOutputItem item = mock(ResponseOutputItem.class);
-        when(item.isFunctionCall()).thenReturn(true);
-        when(item.asFunctionCall()).thenReturn(ResponseFunctionToolCall.builder()
-                .callId("call_1").name("list_workspace_files").arguments("{}").build());
-        return item;
+        return toolCallItem("call_1");
+    }
+
+    private static ResponseOutputItem toolCallItem(String id) {
+        return ResponseOutputItem.ofFunctionCall(ResponseFunctionToolCall.builder()
+                .callId(id).name("list_workspace_files").arguments("{}").build());
     }
 
     private static ResponseOutputItem textItem(String text) {
@@ -210,6 +238,37 @@ class OpenAiAgentTest {
         assertThat(sent).extracting(item -> item.isMessage() ? "message" : item.isReasoning() ? "reasoning"
                 : item.isFunctionCall() ? "function_call" : item.isFunctionCallOutput() ? "function_call_output" : "other")
                 .containsExactly("message", "reasoning", "function_call", "function_call_output");
+    }
+
+    @Test
+    void allModelItemsAreReplayedInOrderBeforeAnyToolResults() throws Exception {
+        ResponseOutputMessage preamble = ResponseOutputMessage.builder()
+                .id("msg_1").status(ResponseOutputMessage.Status.COMPLETED)
+                .addContent(ResponseOutputText.builder().text("Checking your files.").annotations(List.of()).build())
+                .build();
+        var mapper = ObjectMappers.jsonMapper();
+        var extension = mapper.readTree("""
+                {"type":"future_provider_item","id":"future_1","data":{"kept":true}}""");
+        var extensionItem = mapper.treeToValue(extension, ResponseOutputItem.class);
+        OpenAIClient client = clientAnswering(reply(ResponseStatus.COMPLETED, null,
+                reasoningItem(), ResponseOutputItem.ofMessage(preamble), extensionItem,
+                toolCallItem(), toolCallItem("call_2")), emptyReply());
+        AssistantToolRunner tools = mock(AssistantToolRunner.class);
+        when(tools.run(anyString(), any())).thenReturn(Map.of("files", List.of()));
+
+        agentUsing(client, tools).reply(CONVERSATION, "sk-test", System.nanoTime() + BUDGET);
+
+        ArgumentCaptor<ResponseCreateParams> params = ArgumentCaptor.forClass(ResponseCreateParams.class);
+        verify(client.responses(), times(2)).create(params.capture(), any(RequestOptions.class));
+        List<ResponseInputItem> sent = params.getAllValues().getLast().input().orElseThrow().response().orElseThrow();
+        assertThat(sent).extracting(item -> item.isMessage() ? "user" : item.isReasoning() ? "reasoning"
+                : item.isResponseOutputMessage() ? "assistant" : item.isFunctionCall() ? "call"
+                : item.isFunctionCallOutput() ? "result" : "extension")
+                .containsExactly("user", "reasoning", "assistant", "extension", "call", "call", "result", "result");
+        assertThat(sent.get(2).asResponseOutputMessage()).isEqualTo(preamble);
+        assertThat(mapper.valueToTree(sent.get(3)).equals(extension)).isTrue();
+        assertThat(sent.get(6).asFunctionCallOutput().callId()).isEqualTo("call_1");
+        assertThat(sent.get(7).asFunctionCallOutput().callId()).isEqualTo("call_2");
     }
 
     @Test

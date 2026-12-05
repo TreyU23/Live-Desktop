@@ -1,7 +1,9 @@
 {
   "name": "frontend",
-  "version": "3.2.1",
+  "version": "3.5.0",
   "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": { "node": ">=22.13" },
   "type": "module",
   "scripts": {
     "dev": "vite",

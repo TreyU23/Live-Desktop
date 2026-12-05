@@ -282,12 +282,16 @@ public class ICloudCalendarService {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private Period<?> periodFor(Temporal sample, LocalDate date, ZoneId fallback) {
+    private Period<?> periodFor(Temporal sample, LocalDate date, ZoneId displayZone) {
         if (sample instanceof LocalDate) return new Period(date, date.plusDays(1));
         if (sample instanceof LocalDateTime) return new Period(date.atStartOfDay(), date.plusDays(1).atStartOfDay());
-        if (sample instanceof ZonedDateTime zoned) return new Period(date.atStartOfDay(zoned.getZone()), date.plusDays(1).atStartOfDay(zoned.getZone()));
-        if (sample instanceof OffsetDateTime offset) return new Period(date.atStartOfDay().atOffset(offset.getOffset()), date.plusDays(1).atStartOfDay().atOffset(offset.getOffset()));
-        return new Period(date.atStartOfDay(fallback).toInstant(), date.plusDays(1).atStartOfDay(fallback).toInstant());
+
+        // Match the REPORT's display-day instants, while retaining the DTSTART temporal type for recurrence expansion.
+        Instant start = date.atStartOfDay(displayZone).toInstant();
+        Instant end = date.plusDays(1).atStartOfDay(displayZone).toInstant();
+        if (sample instanceof ZonedDateTime zoned) return new Period(start.atZone(zoned.getZone()), end.atZone(zoned.getZone()));
+        if (sample instanceof OffsetDateTime offset) return new Period(start.atOffset(offset.getOffset()), end.atOffset(offset.getOffset()));
+        return new Period(start, end);
     }
 
     private ZonedDateTime toZoned(Temporal value, ZoneId fallback) {

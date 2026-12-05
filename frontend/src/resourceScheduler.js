@@ -10,17 +10,33 @@ export function createResourceScheduler({ read, visible = () => typeof document 
     clock.clearTimeout(entry.timer);
     if (!stopped && visible() && entry.interval > 0) entry.timer = clock.setTimeout(() => refresh(key).catch(() => {}), entry.interval);
   }
-  function refresh(key, override) {
+  function refresh(key, override, { fresh = false } = {}) {
     const entry = entries.get(key);
     if (!entry || stopped) return Promise.resolve(null);
-    if (entry.pending) return entry.pending;
+    if (entry.pending) {
+      // A manual cache-bypassing read must run even when a routine poll is already in flight.
+      // Drain that poll first (rather than run two reads for the same resource).
+      if (!fresh || entry.pendingPath === override) return entry.pending;
+      if (entry.queued?.path === override) return entry.queued.promise;
+      const generation = entry.generation;
+      const queued = { path: override };
+      queued.promise = entry.pending.catch(() => {}).then(() => {
+        if (entry.queued !== queued) return null;
+        entry.queued = null;
+        if (stopped || entry.generation !== generation) return null;
+        return refresh(key, override, { fresh });
+      });
+      entry.queued = queued;
+      return queued.promise;
+    }
     clock.clearTimeout(entry.timer);
     const generation = entry.generation;
     const controller = new AbortController();
     entry.controller = controller;
     status(key, { loading: true, stale: Boolean(entry.value), error: null });
     const deadline = clock.setTimeout(() => controller.abort(), entry.timeout);
-    entry.pending = Promise.resolve().then(() => read(override || (typeof entry.path === 'function' ? entry.path() : entry.path), controller.signal))
+    entry.pendingPath = override || (typeof entry.path === 'function' ? entry.path() : entry.path);
+    entry.pending = Promise.resolve().then(() => read(entry.pendingPath, controller.signal))
       .then(value => {
         if (stopped || generation !== entry.generation || controller.signal.aborted) return null;
         entry.value = value;
@@ -37,6 +53,7 @@ export function createResourceScheduler({ read, visible = () => typeof document 
       }).finally(() => {
         clock.clearTimeout(deadline);
         entry.pending = null;
+        entry.pendingPath = null;
         entry.controller = null;
         schedule(key, entry);
       });
@@ -46,6 +63,7 @@ export function createResourceScheduler({ read, visible = () => typeof document 
     const entry = entries.get(key);
     if (!entry) return;
     entry.generation += 1;
+    entry.queued = null;
     entry.controller?.abort();
     await entry.pending?.catch(() => {});
   }

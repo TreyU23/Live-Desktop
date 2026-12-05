@@ -21,8 +21,16 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (/Content Security Policy/.test(message.text())) errors.push(message.text()); });
     let files = [first];
+    const deletes = [];
     await mockDashboard(page, { handle: async (route, requestUrl) => {
       if (requestUrl.pathname === '/api/profile/settings') { await route.fulfill({ json: settings(files) }); return true; }
+      if (requestUrl.pathname.startsWith('/api/profile/state-recovery/') && route.request().method() === 'DELETE') {
+        const name = decodeURIComponent(requestUrl.pathname.split('/').at(-1));
+        deletes.push(name);
+        files = files.filter(file => file !== name);
+        await route.fulfill({ status: 204 });
+        return true;
+      }
       return false;
     } });
     await page.goto(url);
@@ -48,12 +56,32 @@ try {
     await page.reload();
     await page.getByRole('navigation').getByText('Settings', { exact: true }).first().waitFor();
     assert.equal(await notice.count(), 0, 'A dismissed notice came back after a reload');
+    await page.getByRole('navigation').getByText('Settings', { exact: true }).first().click();
+    const settingsDelete = page.getByRole('button', { name: `Delete kept state file ${first}`, exact: true });
+    await settingsDelete.waitFor();
+    await settingsDelete.click();
+    const confirm = page.getByRole('alertdialog', { name: 'Delete this kept state file?' });
+    await confirm.waitFor();
+    await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.deepEqual(deletes, []);
+
 
     // A newer set-aside file brings it back, naming the newer one.
     files = [newer, first];
     await page.reload();
     await notice.waitFor();
     assert.equal(await page.getByText(newer, { exact: false }).count() > 0, true);
+    await page.getByRole('button', { name: 'Delete kept file…', exact: true }).click();
+    await confirm.getByRole('button', { name: 'Delete kept file', exact: true }).click();
+    await notice.waitFor({ state: 'hidden' }); // The previously dismissed file is now newest.
+    assert.deepEqual(deletes, [newer]);
+    assert.deepEqual(files, [first]);
+    await page.getByRole('navigation').getByText('Settings', { exact: true }).first().click();
+    await settingsDelete.click();
+    await confirm.getByRole('button', { name: 'Delete kept file', exact: true }).click();
+    await settingsDelete.waitFor({ state: 'hidden' });
+    assert.deepEqual(deletes, [newer, first]);
+
     await page.close();
   }
   // Nothing set aside, nothing shown.

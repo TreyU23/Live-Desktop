@@ -2,6 +2,7 @@ package com.localassistant.os.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,31 @@ class ICloudCalendarServiceTest {
         assertThat(events.getFirst().title()).isEqualTo("Daily sync");
         assertThat(events.getFirst().location()).isEqualTo("Teams");
         assertThat(events.getFirst().calendar()).isEqualTo("Work");
+    }
+
+    @Test
+    void expandsZonedEventsForTheDisplayDayAcrossMidnight() {
+        String calendar = """
+                BEGIN:VCALENDAR
+                VERSION:2.0
+                PRODID:-//Live Desktop Test//EN
+                BEGIN:VEVENT
+                UID:tokyo-sync
+                DTSTART;TZID=Asia/Tokyo:20261130T080000
+                DTEND;TZID=Asia/Tokyo:20261130T083000
+                RRULE:FREQ=DAILY;COUNT=2
+                SUMMARY:Tokyo sync
+                END:VEVENT
+                END:VCALENDAR
+                """.replace("\n", "\r\n");
+        var service = new ICloudCalendarService(null);
+        ZoneId chicago = ZoneId.of("America/Chicago");
+
+        assertThat(service.parseEvents(calendar, "Work", LocalDate.of(2026, 11, 29), chicago))
+                .extracting(event -> event.start()).containsExactly(Instant.parse("2026-11-29T23:00:00Z"));
+        assertThat(service.parseEvents(calendar, "Work", LocalDate.of(2026, 11, 30), chicago))
+                .extracting(event -> event.start()).containsExactly(Instant.parse("2026-11-30T23:00:00Z"));
+        assertThat(service.parseEvents(calendar, "Work", LocalDate.of(2026, 12, 1), chicago)).isEmpty();
     }
 
     private static final String WEEKLY_WITH_EXCEPTIONS = """

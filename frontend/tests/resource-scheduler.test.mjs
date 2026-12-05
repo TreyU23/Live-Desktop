@@ -51,3 +51,41 @@ test('forget drops the cached value of a key', async () => {
   assert.equal(statuses.at(-1).stale, false);
   scheduler.stop();
 });
+
+test('a manual cache-bypassing refresh queues behind a poll and identical requests coalesce', async () => {
+  const calls = []; const commits = []; let completePoll;
+  const scheduler = createResourceScheduler({ read: path => {
+    calls.push(path);
+    return path === '/phone' ? new Promise(resolve => { completePoll = resolve; }) : Promise.resolve(path);
+  } });
+  scheduler.register('phone', { path: '/phone', apply: value => commits.push(value), interval: 0 });
+  const poll = scheduler.refresh('phone');
+  await Promise.resolve();
+  const forced = scheduler.refresh('phone', '/phone?refresh=1', { fresh: true });
+  assert.notEqual(forced, poll);
+  assert.equal(scheduler.refresh('phone', '/phone?refresh=1', { fresh: true }), forced);
+  assert.deepEqual(calls, ['/phone']);
+  completePoll('cached');
+  assert.equal(await forced, '/phone?refresh=1');
+  assert.deepEqual(calls, ['/phone', '/phone?refresh=1']);
+  assert.deepEqual(commits, ['cached', '/phone?refresh=1']);
+  scheduler.stop();
+});
+
+test('invalidating the selected day cancels its queued manual refresh', async () => {
+  const calls = []; let completePoll;
+  const scheduler = createResourceScheduler({ read: path => {
+    calls.push(path);
+    return new Promise(resolve => { completePoll = resolve; });
+  } });
+  scheduler.register('calendar', { path: '/calendar?date=old', apply: () => {}, interval: 0 });
+  scheduler.refresh('calendar');
+  await Promise.resolve();
+  const queued = scheduler.refresh('calendar', '/calendar?date=old&refresh=1', { fresh: true });
+  const invalidated = scheduler.invalidate('calendar');
+  completePoll('old day');
+  await invalidated;
+  assert.equal(await queued, null);
+  assert.deepEqual(calls, ['/calendar?date=old']);
+  scheduler.stop();
+});

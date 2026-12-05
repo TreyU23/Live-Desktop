@@ -45,6 +45,7 @@ export function ApprovalSheet({ isOpen, actions, onApprove, onReject, onClose })
       <MetadataList>
         <MetadataListItem label="Action">{details.operation}{details.target ? <> · <Text type="code">{details.target}</Text></> : null}</MetadataListItem>
         <MetadataListItem label="How">{details.how}</MetadataListItem>
+        {action.origin ? <MetadataListItem label="You asked">{action.originatingMessage ?? "Original message unavailable."}</MetadataListItem> : null}
         <MetadataListItem label="Requested">{action.createdAt ? new Date(action.createdAt).toLocaleString() : 'Time not recorded'}</MetadataListItem>
       </MetadataList>
       {details.content != null ? <CodeBlock code={String(details.content)} isWrapped maxHeight={240} width="100%" aria-label="Action content" /> : null}

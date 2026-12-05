@@ -20,6 +20,7 @@ import com.localassistant.os.profile.ProfileLifecycle;
 import com.localassistant.os.service.DashboardContextService;
 import java.io.IOException;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -160,6 +161,22 @@ class AnthropicAgentTest {
                     assertThat(error.errorType()).isEqualTo("timeout");
                 });
         assertThat(calls).hasValue(1);
+    }
+
+    @Test
+    void aConnectTimeoutIsRetriedOnce() throws Exception {
+        DashboardContextService dashboard = mock(DashboardContextService.class);
+        when(dashboard.contextForPrompt(anyString())).thenReturn("");
+        AtomicInteger calls = new AtomicInteger();
+        AnthropicAgent agent = new AnthropicAgent(new AssistantProperties(), dashboard, tools, request -> {
+            if (calls.incrementAndGet() == 1) throw new HttpConnectTimeoutException("connect timed out");
+            return response(200, """
+                    {"stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}""");
+        });
+
+        assertThat(agent.reply(CONVERSATION, KEY, System.nanoTime() + AssistantAgent.AGENT_DEADLINE.toNanos()))
+                .isEqualTo("ok");
+        assertThat(calls).hasValue(2);
     }
 
     @Test

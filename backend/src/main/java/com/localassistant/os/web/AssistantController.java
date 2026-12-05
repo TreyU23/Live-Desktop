@@ -8,6 +8,7 @@ import com.localassistant.os.model.ConversationMessage;
 import com.localassistant.os.profile.ProfileContext;
 import com.localassistant.os.profile.ProfileLifecycle;
 import com.localassistant.os.service.ActionService;
+import com.localassistant.os.service.ChatActionDrafts;
 import com.localassistant.os.service.MemoryService;
 import com.localassistant.os.service.ProfileCredentialStore;
 import com.localassistant.os.service.ProfileDataService;
@@ -90,6 +91,20 @@ public class AssistantController {
     @GetMapping("/api/profile/settings")
     public Map<String, Object> profileSettings() {
         return settingsWithRecovery();
+    }
+
+    @DeleteMapping("/api/profile/state-recovery/{name}")
+    public ResponseEntity<?> deleteRecoveredState(@PathVariable String name) {
+        try {
+            return store.deleteRecoveredFile(name)
+                    ? ResponseEntity.noContent().build()
+                    : ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Kept state file not found."));
+        } catch (IllegalArgumentException invalidName) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid kept state file name."));
+        } catch (IOException error) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "The kept state file could not be deleted."));
+        }
     }
 
     @PostMapping("/api/profile/assistant-provider")
@@ -202,13 +217,16 @@ public class AssistantController {
                 Conversation conversation = requested.messages().isEmpty()
                         ? store.conversation(requested.id()).orElse(requested)
                         : store.conversation(requested.id()).orElseThrow(StateStore.InvalidConversationIdException::new);
-                String userMessage = request.message().trim();
+                var user = new ConversationMessage(java.util.UUID.randomUUID().toString(), "user",
+                        request.message().trim(), java.time.Instant.now().toString());
                 var messages = new java.util.ArrayList<>(conversation.messages());
-                messages.add(new ConversationMessage("pending", "user", userMessage, java.time.Instant.now().toString()));
-                String reply = agent.reply(new Conversation(conversation.id(), conversation.title(), messages,
-                        conversation.createdAt(), conversation.updatedAt()));
-                ConversationMessage message = store.appendTurn(conversation, userMessage, reply);
-                return ResponseEntity.ok(Map.of("conversationId", conversation.id(), "message", message));
+                messages.add(user);
+                try (var drafts = ChatActionDrafts.open(conversation.id(), user.id())) {
+                    String reply = agent.reply(new Conversation(conversation.id(), conversation.title(), messages,
+                            conversation.createdAt(), conversation.updatedAt()));
+                    ConversationMessage message = store.appendTurn(conversation, user, reply, drafts.actions());
+                    return ResponseEntity.ok(Map.of("conversationId", conversation.id(), "message", message));
+                }
             }
         } catch (StateStore.InvalidConversationIdException error) {
             return ResponseEntity.badRequest().body(error(error));
@@ -223,13 +241,13 @@ public class AssistantController {
 
     @GetMapping("/api/actions")
     public Object actions(@RequestParam(required = false) String status) {
-        return actions.list(status);
+        return actions.listForDisplay(status);
     }
 
     @PostMapping("/api/actions/{id}/approve")
     public ResponseEntity<?> approve(@PathVariable String id) {
         try {
-            return ResponseEntity.ok(actions.approve(id));
+            return ResponseEntity.ok(actions.forDisplay(actions.approve(id)));
         } catch (Exception error) {
             return ResponseEntity.badRequest().body(error(error));
         }
@@ -238,7 +256,7 @@ public class AssistantController {
     @PostMapping("/api/actions/{id}/reject")
     public ResponseEntity<?> reject(@PathVariable String id) {
         try {
-            return ResponseEntity.ok(actions.reject(id));
+            return ResponseEntity.ok(actions.forDisplay(actions.reject(id)));
         } catch (Exception error) {
             return ResponseEntity.badRequest().body(error(error));
         }

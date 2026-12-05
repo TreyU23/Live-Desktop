@@ -13,8 +13,6 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { icons } from '../ui/icons.js';
 import { AvatarError, avatarDataUrl } from '../../profileAvatar.js';
 
-const kDefaultAvatar = '/assets/user-avatar.png';
-
 // Profiles organize local data; they are not authentication. The menu switches; the dialog manages.
 export function ProfileMenu({ profiles, activeProfile, onSwitch, onManage }) {
   const items = [
@@ -33,26 +31,25 @@ export function ProfileMenu({ profiles, activeProfile, onSwitch, onManage }) {
       children: activeProfile.name }} />;
 }
 
-export function ProfileDialog({ isOpen, onOpenChange, profiles, activeProfile, onProfilesChange, onSwitch, onDelete, onError }) {
+export function ProfileDialog({ isOpen, onOpenChange, profiles, activeProfile, onEdit, onCreate, onSwitch, onDelete, onError }) {
   const [name, setName] = useState(activeProfile.name);
   const [photo, setPhoto] = useState(null);
   useEffect(() => setName(activeProfile.name), [activeProfile.id, activeProfile.name]);
-  const updateActive = changes => onProfilesChange(profiles.map(profile => profile.id === activeProfile.id ? { ...profile, ...changes } : profile));
   // The photo is cut to a small square avatar first; a full-size data URL would overflow localStorage (issue #29).
   const choosePhoto = async file => {
     setPhoto(null);
     if (!file) return;
     try {
-      updateActive({ avatar: await avatarDataUrl(file) });
+      await onEdit(activeProfile.id, { avatar: await avatarDataUrl(file) });
     } catch (error) {
       onError?.(error instanceof AvatarError ? error.message : 'That photo could not be used.');
     }
   };
-  const createProfile = () => {
-    const id = crypto.randomUUID().replaceAll('-', '_');
-    if (onProfilesChange([...profiles, { id, name: `Profile ${profiles.length + 1}`, avatar: kDefaultAvatar }])) onSwitch(id);
+  const saveName = () => {
+    const nextName = name.trim().slice(0, 48);
+    if (nextName && nextName !== activeProfile.name) return onEdit(activeProfile.id, { name: nextName });
+    return true;
   };
-  const saveName = () => { if (name.trim() && name.trim() !== activeProfile.name) updateActive({ name: name.trim().slice(0, 48) }); };
   return <Dialog isOpen={isOpen} onOpenChange={onOpenChange} width={480} purpose="form">
     <Layout height="auto"
       header={<DialogHeader title="Profiles" subtitle="Local data organization, not authentication" onOpenChange={onOpenChange} />}
@@ -77,8 +74,8 @@ export function ProfileDialog({ isOpen, onOpenChange, profiles, activeProfile, o
           <Button label="Delete profile" variant="destructive" icon={<Icon icon={icons.Trash} />}
             isDisabled={activeProfile.id === 'default' || profiles.length === 1} onClick={() => onDelete(activeProfile.id)} />
           <HStack gap={2}>
-            <Button label="New profile" icon={<Icon icon={icons.Plus} />} onClick={createProfile} />
-            <Button label="Done" variant="primary" onClick={() => { saveName(); onOpenChange(false); }} />
+            <Button label="New profile" icon={<Icon icon={icons.Plus} />} onClick={onCreate} />
+            <Button label="Done" variant="primary" onClick={async () => { if (await saveName()) onOpenChange(false); }} />
           </HStack>
         </HStack>
       </LayoutFooter>} />

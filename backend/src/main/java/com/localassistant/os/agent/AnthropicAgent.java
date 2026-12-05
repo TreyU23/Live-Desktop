@@ -13,6 +13,7 @@ import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
@@ -175,7 +176,7 @@ public class AnthropicAgent {
         for (int attempt = 1; ; attempt++) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) throw new AssistantAgent.AgentDeadlineException();
-            // A timed-out call is never re-sent (below), so retries only follow quick failures and
+            // Post-connect timeouts are not retried (below), so retries only follow quick failures and
             // every attempt may use all the time left; a long, slow reply is not cut at half (issue #37).
             HttpRequest request = HttpRequest.newBuilder(MESSAGES_ENDPOINT)
                     .timeout(Duration.ofNanos(Math.max(1, remaining)))
@@ -191,6 +192,12 @@ public class AnthropicAgent {
             } catch (HttpTimeoutException error) {
                 ProfileLifecycle.rethrowIfDeleted(error);
                 if (System.nanoTime() >= deadline) throw new AssistantAgent.AgentDeadlineException();
+                // HttpConnectTimeoutException is a timeout too, but the request was never sent.
+                if (error instanceof HttpConnectTimeoutException
+                        && attempt < AssistantAgent.MODEL_CALL_ATTEMPTS) {
+                    AssistantAgent.pauseBeforeRetry(deadline);
+                    continue;
+                }
                 // The model may still be generating, and billing, the abandoned call; sending the whole
                 // request again would pay for it twice, so a timeout is reported, not retried.
                 throw new AnthropicApiException(0, "timeout", error);
