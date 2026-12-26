@@ -22,16 +22,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ActionService {
-    private static final Set<String> ALLOWED_WINDOWS_URIS = Set.of(
-            "ms-settings:network-wifi",
-            "ms-settings:bluetooth",
-            "ms-settings:quiethours",
-            "ms-settings:nightlight",
-            "ms-settings:privacy-microphone",
-            "ms-settings:batterysaver",
-            "ms-phone:",
-            "outlookcal:",
-            "spotify:");
+    private static final Set<String> ALLOWED_WINDOWS_URIS = com.localassistant.os.platform.HostPlatform.allowedUris();
     private final StateStore store;
     private final WorkspaceService workspace;
     private final MemoryService memories;
@@ -212,17 +203,17 @@ public class ActionService {
         }
         if (action.kind().equals("browser_open_url")) {
             URI uri = parseWebUri(String.valueOf(action.arguments().get("url")));
-            if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows")) {
-                throw new IllegalStateException("The browser launcher is currently implemented for Windows only.");
+            if (!com.localassistant.os.platform.HostPlatform.nativeSupported()) {
+                throw new IllegalStateException("The browser launcher is available on Windows and macOS only.");
             }
             return systemControls.open("browser.openUrl", uri.toString());
         }
         if (action.kind().equals("windows_open_uri")) {
             String uri = parseWindowsUri(String.valueOf(action.arguments().get("uri")));
-            if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows")) {
-                throw new IllegalStateException("Windows settings are available on Windows only.");
+            if (!com.localassistant.os.platform.HostPlatform.nativeSupported()) {
+                throw new IllegalStateException("System settings are available on Windows and macOS only.");
             }
-            return systemControls.open("windows.openUri", uri);
+            return systemControls.open(com.localassistant.os.platform.HostPlatform.openUriOperation(), uri);
         }
         if (action.kind().equals("windows_set_control")) {
             return systemControls.set(
@@ -264,7 +255,7 @@ public class ActionService {
 
     private String parseWindowsUri(String value) {
         if (!ALLOWED_WINDOWS_URIS.contains(value)) {
-            throw new IllegalArgumentException("Windows URI is not in the approved capability list.");
+            throw new IllegalArgumentException("System URI is not in the approved capability list.");
         }
         return value;
     }

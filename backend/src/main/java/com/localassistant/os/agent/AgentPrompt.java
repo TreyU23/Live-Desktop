@@ -9,7 +9,7 @@ import java.util.List;
 /** The system prompt and user-turn inputs shared by every model provider. */
 final class AgentPrompt {
     static final String SYSTEM_PROMPT = """
-            You are the reasoning engine for a local-first Windows assistant.
+            You are the reasoning engine for a local-first desktop assistant.
 
             Be concise and practical. You may inspect only the configured project workspace. Read-only
             workspace and memory tools may run immediately. Any write, browser launch, or durable memory

@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import com.localassistant.os.platform.HostPlatform;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -41,15 +42,25 @@ public class SystemService {
     // Bridge results never change while the process runs, so a successful read is kept forever.
     // A failed read (e.g. the bridge is still starting at boot) is retried after this delay.
     static final Duration WINDOWS_DETAILS_RETRY_AFTER = Duration.ofSeconds(30);
-    private static final Map<String, ControlDefinition> CONTROL_DEFINITIONS = Map.of(
-            "wifi", new ControlDefinition("wifi", "Wi-Fi", "ms-settings:network-wifi", true),
-            "bluetooth", new ControlDefinition("bluetooth", "Bluetooth", "ms-settings:bluetooth", true),
-            "focus", new ControlDefinition("focus", "Focus", "ms-settings:quiethours", false),
-            "night-light", new ControlDefinition("night-light", "Night light", "ms-settings:nightlight", false),
-            "microphone", new ControlDefinition("microphone", "Mic privacy", "ms-settings:privacy-microphone", false),
-            "battery-saver", new ControlDefinition("battery-saver", "Battery saver", "ms-settings:batterysaver", false));
+    private static final Map<String, ControlDefinition> CONTROL_DEFINITIONS = controlDefinitions();
+
+    private static Map<String, ControlDefinition> controlDefinitions() {
+        Map<String, String> uris = HostPlatform.settingsUris();
+        boolean mac = HostPlatform.isMac();
+        return Map.of(
+                "wifi", new ControlDefinition("wifi", "Wi-Fi", uris.get("wifi"), true),
+                "bluetooth", new ControlDefinition("bluetooth", "Bluetooth", uris.get("bluetooth"), true),
+                "focus", new ControlDefinition("focus", "Focus", uris.get("focus"), false),
+                // macOS Night Shift lives in the Displays pane; Low Power Mode in Battery.
+                "night-light", new ControlDefinition("night-light", mac ? "Night Shift" : "Night light", uris.get("night-light"), false),
+                "microphone", new ControlDefinition("microphone", "Mic privacy", uris.get("microphone"), false),
+                "battery-saver", new ControlDefinition("battery-saver", mac ? "Low Power Mode" : "Battery saver", uris.get("battery-saver"), false));
+    }
 
     private static final Map<String, AppDefinition> KNOWN_APPS = Map.ofEntries(
+            Map.entry("safari", new AppDefinition("Safari", "Browser active", "safari")),
+            Map.entry("spotify", new AppDefinition("Spotify", "Audio app active", "spotify")),
+            Map.entry("xcode", new AppDefinition("Xcode", "Development active", "xcode")),
             Map.entry("code", new AppDefinition("Visual Studio Code", "Working in your local workspace", "code")),
             Map.entry("figma", new AppDefinition("Figma", "Design workspace", "figma")),
             Map.entry("msedge", new AppDefinition("Microsoft Edge", "Browser active", "edge")),
@@ -152,9 +163,9 @@ public class SystemService {
         return new SystemSnapshot(
                 Instant.now().toString(),
                 new HostInfo(
-                        environment("COMPUTERNAME", "This device"),
+                        hostName(),
                         System.getProperty("user.name", "Local user"),
-                        System.getProperty("os.name", "Windows"),
+                        System.getProperty("os.name", HostPlatform.displayName()),
                         System.getProperty("os.version", "Unknown"),
                         System.getProperty("os.arch", "Unknown"),
                         Runtime.version().feature()),
@@ -244,7 +255,7 @@ public class SystemService {
                 "Unavailable",
                 "Unavailable");
         WindowsInfo windows = new WindowsInfo(
-                System.getProperty("os.name", "Windows"),
+                System.getProperty("os.name", HostPlatform.displayName()),
                 "Unavailable",
                 System.getProperty("os.version", "Unknown"),
                 System.getProperty("os.version", "Unknown"),
@@ -299,7 +310,7 @@ public class SystemService {
     public PhoneLinkInfo phoneLink(boolean refresh) {
         boolean windows = isWindows();
         Path packagePath = Path.of(environment("LOCALAPPDATA", "."), "Packages", "Microsoft.YourPhone_8wekyb3d8bbwe");
-        Map<String, Object> phoneState = windows ? bridge.request("phoneLink.snapshot", Map.of("refresh", refresh)) : Map.of();
+        Map<String, Object> phoneState = HostPlatform.isWindows() ? bridge.request("phoneLink.snapshot", Map.of("refresh", refresh)) : Map.of();
         boolean installed = Boolean.TRUE.equals(phoneState.get("phoneLinkInstalled"));
         boolean running = Boolean.TRUE.equals(phoneState.get("phoneLinkRunning"));
 
@@ -461,7 +472,7 @@ public class SystemService {
             throw new IllegalArgumentException("Unknown system control.");
         }
         if (!isWindows()) {
-            throw new IllegalStateException("System controls are available on Windows only.");
+            throw new IllegalStateException("System controls are available on Windows and macOS only.");
         }
         return definition;
     }
@@ -476,12 +487,12 @@ public class SystemService {
                     boolean directAvailable = definition.direct() && Boolean.TRUE.equals(state.get("available"));
                     boolean enabled = directAvailable && Boolean.TRUE.equals(state.get("enabled"));
                     String detail = !windows
-                            ? "Windows only"
+                            ? "Windows and macOS only"
                             : directAvailable
                                     ? (enabled ? "On" : "Off")
                                     : definition.direct()
                                             ? "Direct control unavailable"
-                                            : "Opens Windows Settings after one-time approval";
+                                            : "Opens " + HostPlatform.settingsAppName() + " after one-time approval";
                     return new SystemControl(
                             definition.id(),
                             definition.label(),
@@ -676,8 +687,16 @@ public class SystemService {
         return new CachedBattery(value, now.plus(keepFor));
     }
 
+    /** True where a native bridge exists (the name predates the macOS port). */
     private boolean isWindows() {
-        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows");
+        return HostPlatform.nativeSupported();
+    }
+
+    private String hostName() {
+        String value = environment("COMPUTERNAME", "");
+        if (!value.isBlank()) return value;
+        try { return java.net.InetAddress.getLocalHost().getHostName(); }
+        catch (Exception ignored) { return "This device"; }
     }
 
     private String environment(String key, String fallback) {

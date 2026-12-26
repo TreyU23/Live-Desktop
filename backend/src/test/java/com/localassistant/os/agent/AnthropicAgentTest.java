@@ -89,7 +89,7 @@ class AnthropicAgentTest {
         assertThat(request.path("model").asText()).isEqualTo("claude-sonnet-5-5");
         assertThat(request.path("thinking").path("type").asText()).isEqualTo("adaptive");
         assertThat(request.path("output_config").path("effort").asText()).isEqualTo("medium");
-        assertThat(request.path("system").asText()).contains("local-first Windows assistant");
+        assertThat(request.path("system").asText()).contains("local-first desktop assistant");
         assertThat(request.path("tools")).hasSize(AssistantToolRunner.TOOLS.size());
         assertThat(bodies.getFirst()).doesNotContain(KEY);
 

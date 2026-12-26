@@ -1,3 +1,15 @@
+# Live Desktop for macOS (work in progress)
+
+> **Status: only the backend is complete.** This branch ports the Java/Spring Boot backend and its native layer to macOS
+> (Swift bridge, Keychain credential helper, macOS settings/media/system integrations). **The macOS app is not finished:**
+> there is no macOS launcher, window host, supervisor or packaging, and the React frontend has not been adapted or tested
+> for macOS. Lifecycle actions (`/api/runtime`) are refused. Windows files are kept unchanged beside the port.
+> See [docs/MACOS_PORT.md](docs/MACOS_PORT.md) for what is done, the Windows-to-macOS mapping, build steps and known gaps.
+>
+> Quick start (backend only): `scripts/build-macos.sh`, then `scripts/run-backend-macos.sh`.
+
+---
+
 # Live Desktop
 
 Current release: **3.5.0** — see the [release notes](docs/RELEASE_3.5.0.md). Version 3.2.0 was withheld before publication after a high-severity assistant workspace security issue was found; 3.2.1 included the fix. There is no public 2.x: version 2 was the Apple-style glass design, which was never released.

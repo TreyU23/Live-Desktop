@@ -48,7 +48,7 @@ public final class AssistantTools {
     }
 
     @JsonTypeName("propose_open_url")
-    @JsonClassDescription("Requests opening an HTTP or HTTPS URL in the Windows browser. The first request for that URL waits for approval; later matching requests run immediately.")
+    @JsonClassDescription("Requests opening an HTTP or HTTPS URL in the default browser. The first request for that URL waits for approval; later matching requests run immediately.")
     public static class ProposeOpenUrl {
         public String url;
         public String reason;

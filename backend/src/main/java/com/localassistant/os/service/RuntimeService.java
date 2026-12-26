@@ -39,8 +39,9 @@ public class RuntimeService {
         if (!normalized.equals("restart") && !normalized.equals("shutdown")) {
             throw new IllegalArgumentException("Lifecycle action must be restart or shutdown.");
         }
-        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows")) {
-            throw new IllegalStateException("Project lifecycle controls are available on Windows only.");
+        if (!com.localassistant.os.platform.HostPlatform.isWindows()) {
+            // The macOS supervisor/launcher is a later phase of the port.
+            throw new IllegalStateException("Project lifecycle controls are not available on this platform yet.");
         }
         if (!lifecycleLauncher.startsWith(installRoot) || !Files.isRegularFile(lifecycleLauncher)) {
             throw new IllegalStateException("Native lifecycle launcher is unavailable. Build production artifacts first.");

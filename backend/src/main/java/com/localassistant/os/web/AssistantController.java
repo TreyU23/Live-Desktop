@@ -307,7 +307,7 @@ public class AssistantController {
                     : actions.propose(
                             "windows_open_uri",
                             Map.of("uri", control.settingsUri()),
-                            "Open Windows " + control.label() + " settings.");
+                            "Open " + com.localassistant.os.platform.HostPlatform.displayName() + " " + control.label() + " settings.");
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(action);
         } catch (Exception error) {
             return ResponseEntity.badRequest().body(error(error));
@@ -318,7 +318,7 @@ public class AssistantController {
             SystemService.ControlDefinition control,
             SystemControlRequest request) throws IOException {
         if (request == null || request.enabled() == null) {
-            throw new IllegalArgumentException("enabled is required for direct Windows controls.");
+            throw new IllegalArgumentException("enabled is required for direct system controls.");
         }
         boolean enabled = request.enabled();
         return actions.propose(
@@ -375,8 +375,8 @@ public class AssistantController {
         try {
             var action = actions.propose(
                     "windows_open_uri",
-                    Map.of("uri", "outlookcal:"),
-                    "Open Windows Calendar externally.");
+                    Map.of("uri", com.localassistant.os.platform.HostPlatform.calendarUri()),
+                    "Open " + com.localassistant.os.platform.HostPlatform.calendarAppName() + " externally.");
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(action);
         } catch (Exception error) {
             return ResponseEntity.badRequest().body(error(error));
